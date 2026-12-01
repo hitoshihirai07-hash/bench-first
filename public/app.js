@@ -6,6 +6,7 @@
   let animationSpeed='normal',imageURL=null,imageJob=0;
   let activeGame=false,hasSavedGame=false;
   let selectedOpponent='balanced',teamFeatureOpen=false;
+  let lastBannerPlayKey=null;
   const mobileMedia=window.matchMedia('(max-width:720px)'),commandPanel=document.querySelector('.command-panel'),commandDialog=$('command-dialog');
   let commandDraft=null,pendingDefense=null;
   const icons={
@@ -221,7 +222,47 @@
   function renderRecord(){
     $('panel').innerHTML='<div class="record-scroll">'+scoreTable()+replayComparisonHTML()+reviewHTML(3,true)+'<p class="record-caption">操作開始後：サンライズ '+game.stats.home.h+'安打 / '+game.stats.home.bb+'四球 / '+game.stats.home.hr+'本塁打<br>スクイズ：'+(game.stats.home.squeeze?.success||0)+'回成功／'+(game.stats.home.squeeze?.attempts||0)+'回選択（失敗'+(game.stats.home.squeeze?.fail||0)+'回）</p><details><summary class="record-caption">現在のサンライズ打順・守備</summary>'+game.teams.home.lineup.map((p,i)=>'<div class="log-row"><small>'+(i+1)+'番</small><span>'+p.name+'（'+G.positionAt(game.teams.home,i)+'）'+(G.positionAt(game.teams.home,i)!=='指'&&!p.pos.includes(G.positionAt(game.teams.home,i))?' · 守備適性外':'')+'</span></div>').join('')+'</details>'+logHTML(game.log.slice().reverse())+'</div>';
   }
-  function render(){if(!activeGame)return;G.prepareTurn(game);renderScore();renderField();$('command-title').innerHTML=game.done?'最後の一球まで、<br>あなたの采配。':game.half==='home'?'あなたの采配で、<br>流れを変える。':'この一球を、<br>誰に託す？';$('phase').textContent=game.done?'試合終了':(game.half==='home'?'攻撃中':'守備中')+' / '+game.outs+'死'+(baseText()==='走者なし'?'走者なし':baseText());$('phase').className='phase '+(game.half==='away'?'defend':'');
+  function renderPlayBanner(){
+    const el=$('play-banner');
+    if(!el)return;
+    const play=game?.lastPlay;
+    if(!play||!game.plays){el.hidden=true;el.innerHTML='';lastBannerPlayKey=null;return;}
+    const label=window.BenchMotion?.labels?.[play.outcome]||'プレー終了';
+    const skipKinds=new Set(['decision','change','end','score','cpu']);
+    let detail='';
+    for(let i=game.log.length-1;i>=0;i--){
+      const row=game.log[i];
+      if(!skipKinds.has(row.kind)){detail=row.text;break;}
+    }
+    if(!detail)detail=(play.batter?.name||'')+'の打席が確定。';
+    const goodHome=new Set(['single','double','triple','hr','bb','error','sac','bunt','squeeze','steal']);
+    const goodAwayOut=new Set(['k','ground','fly','dp','buntOut','caught','squeezeHomeOut','squeezeMiss','squeezeFoul','squeezeBuntOut']);
+    let tone='tone-warn';
+    if(play.half==='home'){
+      tone=(play.runs>0||goodHome.has(play.outcome))?'tone-good':'tone-warn';
+    }else if(play.runs>0){
+      tone='tone-danger';
+    }else if(goodAwayOut.has(play.outcome)){
+      tone='tone-good';
+    }else if(play.outcome==='intentional'){
+      tone='tone-warn';
+    }else{
+      tone='tone-danger';
+    }
+    const changedHalf=!game.done&&(play.half!==game.half||play.inning!==game.inning);
+    const meta=game.done?'試合終了':changedHalf?'攻守交代':'';
+    const key=game.id+':'+game.plays;
+    const isNew=lastBannerPlayKey!==null&&lastBannerPlayKey!==key;
+    lastBannerPlayKey=key;
+    el.hidden=false;
+    el.className='play-banner '+tone;
+    el.innerHTML='<span class="play-banner-badge">'+esc(label)+'</span>'+
+      (play.runs>0?'<span class="play-banner-runs">＋'+play.runs+'点</span>':'')+
+      '<span class="play-banner-text">'+esc(detail)+'</span>'+
+      (meta?'<span class="play-banner-meta">'+esc(meta)+'</span>':'');
+    if(isNew){void el.offsetWidth;el.classList.add('pop');}
+  }
+  function render(){if(!activeGame)return;G.prepareTurn(game);renderScore();renderField();renderPlayBanner();$('command-title').innerHTML=game.done?'最後の一球まで、<br>あなたの采配。':game.half==='home'?'あなたの采配で、<br>流れを変える。':'この一球を、<br>誰に託す？';$('phase').textContent=game.done?'試合終了':(game.half==='home'?'攻撃中':'守備中')+' / '+game.outs+'死'+(baseText()==='走者なし'?'走者なし':baseText());$('phase').className='phase '+(game.half==='away'?'defend':'');
     const changes=game.done?[]:game.turnChanges||[];$('cpu-changes').hidden=!changes.length;$('cpu-changes').innerHTML=changes.length?'<strong>相手の交代を確認してから、采配を選びましょう。</strong>'+changes.map(l=>'<p>'+esc(l.text)+'</p>').join(''):'';
     document.querySelectorAll('[data-tab]').forEach(el=>{el.setAttribute('aria-selected',el.dataset.tab===tab);el.tabIndex=el.dataset.tab===tab?0:-1;});$('panel').setAttribute('aria-labelledby','tab-'+tab);
     if(tab==='tactics')renderTactics();else if(tab==='bench')renderBench();else if(tab==='lineup')renderLineup();else renderRecord();bindPlayerDetails();renderChallengeLabel();
@@ -271,7 +312,7 @@
       render();if(game.done)showResult();else (mobileMedia.matches?$('mobile-tactics'):$('advance'))?.focus({preventScroll:true});
     }
   }
-  function openDialog(html){clearImage();$('dialog-content').innerHTML=html;if(!$('dialog').open)$('dialog').showModal();const close=$('close-dialog');if(close)close.onclick=()=>$('dialog').close();}
+  function openDialog(html,wide=false){clearImage();$('dialog').classList.toggle('dialog-wide',wide);$('dialog-content').innerHTML=html;if(!$('dialog').open)$('dialog').showModal();const close=$('close-dialog');if(close)close.onclick=()=>$('dialog').close();}
   function dialogHead(title){return '<div class="dialog-header"><h2 id="dialog-title">'+title+'</h2><button class="close-button" id="close-dialog" aria-label="閉じる">×</button></div>';}
   function showConfirm(title,text,fn,extra=''){const fromCommand=commandDialog.open;if(fromCommand)closeCommand();openDialog(dialogHead(title)+'<p class="dialog-text">'+esc(text)+'</p>'+extra+'<div class="dialog-actions"><button id="cancel" class="small-button">戻る</button><button id="confirm" class="primary">交代する</button></div>');$('cancel').onclick=()=>{$('dialog').close();if(fromCommand)openCommand('bench');};$('confirm').onclick=()=>{$('dialog').close();fn();};}
   function renderChallengeLabel(){
@@ -294,13 +335,21 @@
   }
   function showSetup(){
     if(busy)return;
-    const sceneHistory=statsData();
+    const sceneHistory=statsData(),inProgress=hasSavedGame&&!game.done;
     // 初回は難易度の低い、作戦を選びやすい場面を先頭に案内する。
     const recommended='advance';
     const sceneChoices=[[recommended,G.scenarios[recommended]],...Object.entries(G.scenarios).filter(([key])=>key!==recommended)];
-    openDialog(dialogHead('どの試合を指揮する？')+'<p class="dialog-text">あなたは後攻のサンライズ。選んだ場面から9回終了まで指揮します。'+(hasSavedGame&&!game.done?'開始すると進行中の試合は終了します。':'')+'</p><button id="setup-daily" class="daily-button setup-daily">今日の共通のお題で遊ぶ</button><button id="setup-custom" class="small-button orange-outline setup-custom">自由シナリオを作る・保存した場面を選ぶ</button><p class="record-caption">共通のお題の相手はバランス型で統一しています。</p>'+opponentSelect('opponent-select',selectedOpponent)+'<div id="opponent-preview" aria-live="polite" aria-atomic="true">'+opponentHTML(selectedOpponent)+'</div><p class="record-caption">相手の特徴を確認してから場面を選びましょう。</p><button id="setup-stats" class="small-button">シナリオ別戦績を見る</button><div class="scenario-list">'+sceneChoices.map(([k,s])=>'<button class="scenario'+(k===recommended?' scenario-recommended':'')+'" data-scenario="'+k+'"><span><strong>'+s.name+'</strong>'+(k===recommended?'<small class="scenario-first">初めての方におすすめ</small>':'')+'<small>'+s.text+'</small>'+difficultyHTML(s)+'<small class="scenario-record" data-scene-record="'+k+'">戦績：'+T.display(sceneStats(sceneHistory,k,selectedOpponent))+'</small></span><span class="num">'+s.home+' − '+s.away+'</span></button>').join('')+'</div><p class="record-caption">左があなたのチーム。難易度は場面の目安です。自由に挑戦するモードでは結果は毎回変わります。</p>');
-    $('opponent-select').onchange=()=>{selectedOpponent=$('opponent-select').value;$('opponent-preview').innerHTML=opponentHTML(selectedOpponent);document.querySelectorAll('[data-scene-record]').forEach(el=>{el.textContent='戦績：'+T.display(sceneStats(sceneHistory,el.dataset.sceneRecord,selectedOpponent));});};
-    document.querySelectorAll('[data-scenario]').forEach(el=>el.onclick=()=>showScenario(el.dataset.scenario));$('setup-daily').onclick=showDaily;$('setup-custom').onclick=()=>showCustomEditor();$('setup-stats').onclick=()=>showStats('',selectedOpponent);
+    const opponentOptions=Object.entries(G.opponentTypes).map(([key,info])=>'<option value="'+key+'" '+(key===selectedOpponent?'selected':'')+'>'+esc(info.name)+'</option>').join('');
+    openDialog(dialogHead('どの試合を指揮する？')+
+      (inProgress?'<p class="setup-warning">進行中の試合があります。新しい場面を選ぶと確認のうえ置き換えます。</p>':'<p class="setup-lead">あなたは後攻のサンライズ。場面を選ぶとすぐ試合が始まります。</p>')+
+      '<div class="setup-opponent-bar"><label class="setup-opponent-label" for="opponent-select">相手CPU</label><select id="opponent-select" class="link-select">'+opponentOptions+'</select></div>'+
+      '<details class="setup-opponent-details"><summary><span>相手の特徴を見る（<span id="opponent-summary-name">'+esc(G.opponentInfo(selectedOpponent).name)+'</span>）</span></summary><div id="opponent-preview" aria-live="polite" aria-atomic="true">'+opponentHTML(selectedOpponent)+'</div></details>'+
+      '<div class="scenario-list">'+sceneChoices.map(([k,s])=>'<button class="scenario'+(k===recommended?' scenario-recommended':'')+'" data-scenario="'+k+'"><span><strong>'+s.name+'</strong>'+(k===recommended?'<small class="scenario-first">初めての方におすすめ</small>':'')+'<small>'+s.text+'</small>'+difficultyHTML(s)+'<small class="scenario-record" data-scene-record="'+k+'">戦績：'+T.display(sceneStats(sceneHistory,k,selectedOpponent))+'</small></span><span class="num">'+s.home+' − '+s.away+'</span></button>').join('')+'</div>'+
+      '<div class="setup-shortcuts"><button id="setup-daily" class="daily-button">今日の共通のお題</button><button id="setup-custom" class="small-button orange-outline">自由シナリオ</button><button id="setup-stats" class="small-button">シナリオ別戦績</button></div>'+
+      '<p class="record-caption">左があなたのチーム。共通のお題はバランス型固定／自由挑戦は毎回展開が変わります。</p>',true);
+    $('opponent-select').onchange=()=>{selectedOpponent=$('opponent-select').value;$('opponent-summary-name').textContent=G.opponentInfo(selectedOpponent).name;$('opponent-preview').innerHTML=opponentHTML(selectedOpponent);document.querySelectorAll('[data-scene-record]').forEach(el=>{el.textContent='戦績：'+T.display(sceneStats(sceneHistory,el.dataset.sceneRecord,selectedOpponent));});};
+    document.querySelectorAll('[data-scenario]').forEach(el=>el.onclick=()=>{if(hasSavedGame&&!game.done)showScenario(el.dataset.scenario);else newGame(el.dataset.scenario);});
+    $('setup-daily').onclick=showDaily;$('setup-custom').onclick=()=>showCustomEditor();$('setup-stats').onclick=()=>showStats('',selectedOpponent);
   }
   function showCustomEditor(initial=C.defaultSpec,name=''){
     if(busy)return;
@@ -326,7 +375,7 @@
     clearEntry();
     const attempt=String(Date.now())+'-'+Math.floor(Math.random()*100000);
     const seed=retry&&Number.isSafeInteger(retry.seed)?retry.seed:Date.now()+Math.floor(Math.random()*100000);
-    teamFeatureOpen=false;
+    teamFeatureOpen=false;lastBannerPlayKey=null;
     game=dailyDate?G.createDailyGame(dailyDate,attempt):G.createGame(scenario,seed,{opponent,custom:customSpec});
     if (!dailyDate) game.replaySeed=seed;
     if (retry?.previous) {

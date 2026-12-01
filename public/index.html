@@ -22,8 +22,8 @@
   <meta name="twitter:image" content="https://bench-first.pages.dev/assets/ogp-v03.png">
   <meta name="twitter:image:alt" content="ベンチからの一手。代打か、続投か。あなたなら、どう采配する？">
   <link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css?v=11">
-  <script src="./engine.js?v=13" defer></script><script src="./motion.js?v=07" defer></script><script src="./sharing.js?v=07" defer></script><script src="./scenario-stats.js?v=03" defer></script><script src="./replay-compare.js?v=02" defer></script><script src="./custom-scenarios.js?v=02" defer></script><script src="./app.js?v=18" defer></script>
+  <link rel="stylesheet" href="./styles.css?v=12">
+  <script src="./engine.js?v=13" defer></script><script src="./motion.js?v=07" defer></script><script src="./sharing.js?v=07" defer></script><script src="./scenario-stats.js?v=03" defer></script><script src="./replay-compare.js?v=02" defer></script><script src="./custom-scenarios.js?v=02" defer></script><script src="./app.js?v=19" defer></script>
   <link rel="stylesheet" href="./site-info.css?v=01">
 </head>
 <body>
@@ -40,6 +40,7 @@
     <div class="game-layout">
       <section class="field-panel" aria-label="球場と対戦選手">
         <div class="field" id="field"><img class="stadium" src="./assets/stadium.png" alt="緑の外野と土の内野が広がる球場"><div id="field-state"></div><div id="motion-layer" aria-hidden="true"></div><div id="play-flash" aria-hidden="true"></div></div>
+        <div id="play-banner" class="play-banner" role="status" aria-live="polite" hidden></div>
         <div id="matchup" class="matchup"></div>
         <div id="upcoming" class="upcoming" aria-label="次の3打者"></div>
       </section>
