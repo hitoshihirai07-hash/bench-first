@@ -1,7 +1,7 @@
 /* Share links and result cards. Daily rules deliberately remain edition 02. */
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.BenchSharing=api;})(typeof globalThis!=='undefined'?globalThis:this,function(){
   'use strict';
-  const SITE='https://bench-first.pages.dev/',EDITION='02';
+  const SITE='https://pro-baseball-watch-guide.com/bench-first/',EDITION='02';
   function link(kind,value,opponent='balanced'){const u=new URL(SITE);if(kind==='today')u.searchParams.set('daily','today');else if(kind==='daily'){u.searchParams.set('daily',value);u.searchParams.set('rules',EDITION);}else if(kind==='scenario'){u.searchParams.set('scenario',value);if(opponent!=='balanced')u.searchParams.set('opponent',opponent);}return u.href;}
   function parse(search,G){
     const q=new URLSearchParams(search),daily=q.get('daily'),scene=q.get('scenario');
@@ -41,7 +41,7 @@
     const score=game.score.home+' − '+game.score.away;x.textAlign='center';label(score,600,480,96,orange,700,460);label({win:'勝利',loss:'敗戦',draw:'引き分け'}[game.result],600,540,32,ink);x.textAlign='left';
     const last=game.log.filter(l=>['score','hr'].includes(l.kind)).slice(-1)[0]||game.log.filter(l=>l.kind==='decision').slice(-1)[0];
     label('試合のひとこま',76,625,23,orange);wrap(last?last.half+' '+last.text:'最後まで戦い抜いた、あなたの采配。',76,668,1048,25,ink,2);
-    rect(76,744,1048,2,'#e0e8e3');label('あなたなら、どう采配する？',76,795,30);label('bench-first.pages.dev',76,832,22,muted,400);
+    rect(76,744,1048,2,'#e0e8e3');label('あなたなら、どう采配する？',76,795,30);label('pro-baseball-watch-guide.com/bench-first/',76,832,22,muted,400);
     label(game.scenario==='custom'?'自作場面の共有リンクは未対応':game.daily?'同じお題へのリンクを本文に添えて共有':'同じ場面へのリンクを本文に添えて共有',605,825,20,muted,400,510);
     const blob=await new Promise((resolve,reject)=>c.toBlob(b=>b?resolve(b):reject(new Error('画像を作成できません。')),'image/png'));
     return {blob,name:'bench-first-'+(game.daily?game.daily.code:game.scenario+'-'+G.opponentType(game))+'-'+game.score.home+'-'+game.score.away+'.png'};
