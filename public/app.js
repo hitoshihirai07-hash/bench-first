@@ -303,7 +303,11 @@
     try{
       if(game.half==='away'&&defense&&defense!==game.defense)G.setDefense(game,defense);
       result=G.step(game,action);if(!result.ok)return;
-      save();if(game.done)remember();
+      save();
+      if(game.done){
+        remember();
+        window.BenchAnalytics?.play('game_complete',game,{game_result:game.result});
+      }
       await window.BenchMotion.run(result.play,animationSpeed,window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     }catch(error){console.error(error);toast('演出を省略して、試合を続けます。');}
     finally{
@@ -384,6 +388,9 @@
       game.id+='-retry-'+attempt;
     }
     selectedOpponent=G.opponentType(game);
+    const retryType=retry?.previous?'same_conditions':retry?.type;
+    if(retryType)window.BenchAnalytics?.play('game_retry',game,{retry_type:retryType});
+    window.BenchAnalytics?.play('game_start',game,{start_type:retryType?'retry':'new'});
     selected=game.half==='home'?'contact':'normal';tab='tactics';lineupTeam=game.half;benchMode=game.half==='home'?'pinch':'pitcher';benchTarget=game.teams.home.order;$('dialog').close();activateGame();window.scrollTo({top:0,behavior:'instant'});
   }
   function showHelp(){openDialog(dialogHead('監督の仕事は、選ぶこと。')+'<div class="dialog-text"><p><strong>あなたは後攻のサンライズ。選んだ場面から9回終了までを戦います。</strong>打撃・投球のタイミング操作はありません。</p><ol><li>スマホは画面下の「采配」から作戦を開き、PCは右側の「采配」で作戦を選び、<strong>この作戦で進める</strong>を押すと1打席が進みます。</li><li>3アウトで攻守交代。守備では投球方針を選びます。</li><li>スマホは画面下の「交代」、PCは「ベンチ」で代打・代走・継投・守備交代。交代は確認後に確定します。</li><li>「打順」で両チームの打順を確認。選手名を押すと全能力が開きます。</li><li>「記録」でスコアと采配を振り返れます。</li></ol><p><strong>能力は100段階。</strong>ミート・長打・走力・守備・選球眼・バント、投手の球威・制球・疲労・左右相性が結果に影響します。良い選択でも必ず成功するわけではありません。</p><p><strong>守備適性に注意。</strong>例えば控え捕手を代打に使うと、打力が上がっても捕手の守備力が下がります。投手の疲労は球数とスタミナで増加します。</p><p>現在は全試合DH制。送りバントは2死・三塁走者ありでは不可。スクイズは0・1死で三塁走者がいるときだけ選べます。失敗すると走者・打者がアウトになる場合があります。盗塁は二盗・三盗のみです。走塁・併殺は簡略化しています。実際の試合を予測するものではありません。</p><p>自由に挑戦では、場面を選ぶ前に相手をバランス型・長打型・守備継投型・機動力型から選べます。開始前に強み・弱み・戦い方のヒントを確認しましょう。保存・同じ場面への再挑戦は選んだ相手を引き継ぎます。</p><p>「今日の共通のお題」は相手をバランス型で統一し、日本時間の日付で切り替わります。同じ版・同じお題・同じ采配なら結果を再現できます。演出は標準／速い／なしから選べます。端末で動きを減らす設定をしている場合も演出を省略します。</p><p>「リンク」から今日・指定日・シナリオのリンクをコピーできます。試合終了後は結果のコピー・対応端末の共有・PNG画像の保存ができます。</p><p>進行と直近100試合の戦績をこの端末に保存します。ブラウザのデータ削除で消えます。公開URLとローカルファイルの保存は別です。</p></div><button class="primary" id="help-done">采配を始めよう</button>');$('help-done').onclick=()=>$('dialog').close();}
@@ -418,7 +425,7 @@
     function options(){const kind=$('link-kind').value;$('link-options').innerHTML=kind==='daily'?'<label class="link-label" for="link-date">お題の日付（日本時間）</label><input id="link-date" class="link-select" type="date" min="2000-01-01" max="2099-12-31" value="'+(game.daily?.date||G.japanDate())+'">':kind==='scenario'?'<label class="link-label" for="link-scene">開始場面</label><select id="link-scene" class="link-select">'+Object.entries(G.scenarios).map(([key,sc])=>'<option value="'+key+'" '+(key===game.scenario?'selected':'')+'>'+sc.name+'</option>').join('')+'</select>'+opponentSelect('link-opponent',G.opponentType(game)):'';if($('link-date'))$('link-date').oninput=update;if($('link-scene'))$('link-scene').onchange=update;if($('link-opponent'))$('link-opponent').onchange=update;update();}
     $('link-kind').onchange=options;$('copy-link').onclick=()=>copyText($('link-value').value);options();
   }
-  function clearEntry(){try{const u=new URL(location.href);['daily','scenario','rules','opponent'].forEach(k=>u.searchParams.delete(k));window.history.replaceState(null,'',u.href);}catch{}}
+  function clearEntry(){try{const u=new URL(location.href);['daily','scenario','rules','opponent'].forEach(k=>u.searchParams.delete(k));if(u.href!==location.href)window.history.replaceState(null,'',u.href);}catch{}}
   function showEntry(){
     const entry=S.parse(location.search,G);if(!entry)return;
     clearEntry();
@@ -441,7 +448,7 @@
     const canRetrySame=game.balanceRevision===G.BALANCE_REVISION&&(!!game.daily||R.seed(game)!==null);
     openDialog(dialogHead({win:'サンライズ、勝利！',loss:'あと一歩、届かず。',draw:'9回終了、引き分け。'}[game.result])+(game.daily?'<p class="challenge-date">共通のお題 '+game.daily.code+'</p>':'')+'<div class="result-score">'+game.score.home+' − '+game.score.away+'<small>サンライズ 対 ブルーウェーブ · '+G.opponentInfo(game).name+'</small></div><p class="dialog-text">'+resultTitle()+'</p>'+replayComparisonHTML()+reviewHTML(3)+'<p class="record-caption">結果だけで采配の良し悪しは決まりません。選手の特徴や残り戦力も振り返ってみましょう。</p><div class="record-totals">この端末の戦績：'+count('win')+'勝 '+count('loss')+'敗 '+count('draw')+'分（直近'+h.length+'試合）</div><p class="record-caption">この場面の戦績（現行版）：'+T.display(sceneResult)+'／'+sceneResult.total+'試合</p><div class="result-buttons">'+(canRetrySame?'<button id="retry-same" class="primary">同条件で再挑戦</button>':'')+'<button id="replay" class="small-button">'+(game.daily?'このお題をもう一度':'新しい展開でもう一度')+'</button><button id="share" class="small-button">結果をコピー</button>'+(S.canNative(navigator,S.resultData(game,G))?'<button id="native-share" class="small-button">結果をシェア</button>':'')+'<button id="result-png" class="small-button">結果画像を保存</button><button id="result-record" class="small-button">試合記録を見る</button><button id="result-stats" class="small-button">シナリオ別戦績</button></div><p class="record-caption">'+(canRetrySame?'同条件で再挑戦では、開始状態と抽選の並びが同じです。同じ采配なら同じ結果を再現できます。':'以前のバランス版・一部の旧保存試合は同条件再挑戦に対応していません。')+'</p>');
     if(canRetrySame)$('retry-same').onclick=retrySameConditions;
-    $('replay').onclick=()=>newGame(game.scenario,game.daily?.date||null,G.opponentType(game),null,game.customSpec||null);$('result-stats').onclick=()=>showStats(game.scenario,G.opponentType(game));$('result-record').onclick=()=>{$('dialog').close();openRecord();};$('share').onclick=()=>copyText(shareText());if($('native-share'))$('native-share').onclick=()=>nativeShare(S.resultData(game,G),$('native-share'));$('result-png').onclick=showImage;
+    $('replay').onclick=()=>newGame(game.scenario,game.daily?.date||null,G.opponentType(game),{type:'replay'},game.customSpec||null);$('result-stats').onclick=()=>showStats(game.scenario,G.opponentType(game));$('result-record').onclick=()=>{$('dialog').close();openRecord();};$('share').onclick=()=>copyText(shareText());if($('native-share'))$('native-share').onclick=()=>nativeShare(S.resultData(game,G),$('native-share'));$('result-png').onclick=showImage;
   }
   function toast(text){clearTimeout(toastTimer);$('toast').textContent=text;$('toast').className='visible';toastTimer=setTimeout(()=>$('toast').className='',2600);}
   $('help').onclick=()=>{if(!busy)showHelp();};$('restart').onclick=showSetup;$('daily').onclick=showDaily;$('share-links').onclick=showLinks;$('dialog').addEventListener('close',()=>{if(!$('dialog').open)clearImage();});
