@@ -115,6 +115,64 @@
       '<th scope="col">代打候補<br>'+esc(candidate.name)+'</th></tr></thead><tbody>'+rows+'</tbody></table>'+
       '<p class="record-caption">安打の確率には本塁打を含みます。</p>';
   }
+  const pitchingPlans=[
+    ['normal','バランス','投手の持ち味で勝負する。','四球と長打のリスクを均衡。',true],
+    ['strikeout','三振を狙う','走者を動かさずに抑える。','三振増。四球・球数も増。',true],
+    ['contact','打たせて取る','四球を減らし、守備に託す。','安打のリスクは上がる。',true],
+    ['low','低めで勝負','長打を抑えてゴロを狙う。','本塁打減。四球は増える。',true]
+  ];
+  function pitcherOdds(state,action,current,candidate){
+    const batter=G.currentBatter(state);
+    const odds=pitcher=>{
+      const p=G.matchupProbabilities(state,action,batter,pitcher);
+      return [p.single+p.double+p.triple+p.hr,p.k,p.bb].map(v=>(v*100).toFixed(1));
+    };
+    const before=odds(current),after=odds(candidate);
+    return ['被安打','奪三振','四球'].map((label,i)=>{
+      const diff=Number(after[i])-Number(before[i]);
+      const favorable=i===1?diff>0:diff<0;
+      const arrow=diff>0?'↑':diff<0?'↓':'→';
+      const tone=diff===0?'':favorable?'odds-better':'odds-worse';
+      return '<tr><th scope="row">'+label+'</th><td>'+before[i]+'%</td><td class="'+tone+'">'+
+        '<span aria-hidden="true">'+arrow+'</span> '+after[i]+'%</td></tr>';
+    }).join('');
+  }
+  function showPitcherComparison(index){
+    const home=game.teams.home,current=G.currentPitcher(game),candidate=home.pitchers[index];
+    if(game.done||game.half!=='away'||!candidate||home.usedPitchers.includes(index))return;
+    // Keep the mobile command dialog underneath so cancel also preserves its draft.
+    const state={...game,defense:pendingDefense||game.defense},batter=G.currentBatter(state);
+    const context=G.halfName(state)+'　'+state.outs+'死'+baseText()+'　サンライズ '+state.score.home+' − '+state.score.away+' ブルーウェーブ';
+    const heading=(label,p)=>'<th scope="col">'+label+'<br><strong>'+esc(p.name)+'</strong>（'+esc(p.hand)+'）</th>';
+    const options=pitchingPlans.map(([key,name])=>'<option value="'+key+'">'+name+'</option>').join('');
+    openDialog('<div class="pitcher-preview">'+dialogHead('投手を交代しますか？')+
+      '<div class="pitcher-body"><p class="pitcher-context">'+context+'</p>'+
+      '<div class="pitcher-batter"><strong>対 '+(G.batting(state).order+1)+'番 '+esc(batter.name)+'（'+esc(batter.hand)+'打ち）</strong>'+
+      '<span>ミート '+batter.contact+' ／ 長打 '+batter.power+'</span></div>'+
+      '<div class="pitcher-controls"><label>投球方針（試算用）<select id="pitcher-plan">'+options+'</select></label>'+
+      '<span>守備位置　'+(state.defense==='in'?'前進守備':'定位置')+'</span></div>'+
+      '<div aria-live="polite" aria-atomic="true"><table class="comparison pitcher-odds"><caption>この打席の対戦確率</caption>'+
+      '<thead><tr><th scope="col">項目</th>'+heading('続投',current)+heading('交代候補',candidate)+'</tr></thead>'+
+      '<tbody id="pitcher-odds"></tbody></table></div>'+
+      '<p class="pitcher-note">通常の打撃を想定した目安です。被安打には本塁打を含みます。試算した方針は采配に反映されません。</p>'+
+      '<details class="pitcher-abilities"'+(mobileMedia.matches?'':' open')+'><summary>投手能力の比較</summary>'+
+      comparison(current,candidate,null,true)+'</details></div>'+
+      '<div class="pitcher-footer"><p>'+esc(candidate.name)+'に交代すると、'+esc(current.name)+'は再登板できません。</p>'+
+      '<div class="dialog-actions"><button id="cancel" class="small-button">戻る</button>'+
+      '<button id="confirm" class="primary">交代する</button></div></div></div>');
+    const plan=$('pitcher-plan');
+    plan.value=pitchingPlans.some(([key])=>key===selected)?selected:'normal';
+    const refresh=()=>{$('pitcher-odds').innerHTML=pitcherOdds(state,plan.value,current,candidate);};
+    plan.onchange=refresh;
+    refresh();
+    $('cancel').onclick=()=>$('dialog').close();
+    $('confirm').onclick=()=>{
+      if(!G.changePitcher(game,'home',index))return;
+      $('dialog').close();
+      if(commandDialog.open)closeCommand();
+      save();render();toast('投手を交代しました。采配を選んで進めましょう。');
+    };
+  }
   function comparison(old,p,pos,pitching=false){
     const rows=pitching?[['球威',old.stuff,p.stuff],['制球',old.control,p.control],['スタミナ目安（球）',old.stamina,p.stamina],['現在の球数',old.pitches,p.pitches],['疲労',fatigueText(old),fatigueText(p)]]:[['ミート',old.contact,p.contact],['長打',old.power,p.power],['走力',old.speed,p.speed],['選球眼',old.eye,p.eye],['バント',old.bunt,p.bunt],['守備の基礎値',old.defense,p.defense],['配置先（'+pos+'）の守備',G.effectiveDefense(old,pos)??'守備なし',G.effectiveDefense(p,pos)??'守備なし']];
     return '<table class="comparison"><caption>交代前後の比較</caption><thead><tr><th>能力</th><th>'+esc(old.name)+'</th><th>'+esc(p.name)+'</th><th>変化</th></tr></thead><tbody>'+rows.map(([label,a,b])=>{const delta=typeof a==='number'&&typeof b==='number'?b-a:null;return '<tr><th>'+label+'</th><td>'+a+'</td><td>'+b+'</td><td class="'+(delta>0?'delta-up':delta<0?'delta-down':'')+'">'+(delta===null?'—':delta>0?'＋'+delta:delta===0?'±0':String(delta).replace('-','−'))+'</td></tr>';}).join('')+'</tbody></table><p class="record-caption">数値の増減を表示しています。球数は少ないほど疲労に余裕があります。</p>';
@@ -144,10 +202,7 @@
       ['squeeze','スクイズ','三塁走者を本塁へ。成功なら1点。',G.canSqueeze(game)?'成功目安 '+Math.round(G.squeezeChance(game)*100)+'% · バント能力 '+G.currentBatter(game).bunt+(G.opponentType(game)==='defense'?' · 守備型CPUは警戒':''):'三塁走者が必要。2死では選べません。',G.canSqueeze(game)],
       ['steal','盗塁','走力を生かして、次の塁へ。',steal?steal.runner.name.split(' ')[0]+'の'+(steal.base===0?'二':'三')+'盗成功目安 '+Math.round(steal.chance*100)+'%':'走者・空いている塁が必要。',!!steal]
     ]:[
-      ['normal','バランス','投手の持ち味で勝負する。','四球と長打のリスクを均衡。',true],
-      ['strikeout','三振を狙う','走者を動かさずに抑える。','三振増。四球・球数も増。',true],
-      ['contact','打たせて取る','四球を減らし、守備に託す。','安打のリスクは上がる。',true],
-      ['low','低めで勝負','長打を抑えてゴロを狙う。','本塁打減。四球は増える。',true],
+      ...pitchingPlans.map(plan=>plan.slice()),
       ['intentional','申告敬遠','この打者と勝負せず、一塁を与える。',
        '現在：'+current.name+'（ミート '+current.contact+'／長打 '+current.power+'）'+
        ' → 次打者：'+nextBatter.name+'（ミート '+nextBatter.contact+'／長打 '+nextBatter.power+'）'+
@@ -172,10 +227,12 @@
     if(game.done){$('panel').innerHTML='<p class="empty-note">試合終了後は交代できません。「記録」で出場選手を確認できます。</p>';return;}
     if(offense&&!['pinch','runner'].includes(benchMode))benchMode='pinch';
     if(!offense&&!['pitcher','defense'].includes(benchMode))benchMode='pitcher';
+    const available=home.pitchers.filter((_,i)=>!home.usedPitchers.includes(i)).length;
+    const relief=available?'登板可能な控え投手　残り'+available+'人':'登板可能な控え投手はいません';
     if(benchMode==='pinch')benchTarget=home.order;
     const targets=home.lineup.map((p,i)=>({p,i})).filter(x=>benchMode!=='runner'||game.bases.some(p=>p&&p.id===x.p.id));
     if(benchMode==='runner'&&!targets.some(x=>x.i===benchTarget))benchTarget=targets.length?targets[0].i:-1;
-    $('panel').innerHTML='<div class="bench-controls"><label>交代の種類<select id="bench-mode">'+(offense?'<option value="pinch">代打</option><option value="runner">代走</option>':'<option value="pitcher">投手交代</option><option value="defense">守備交代</option>')+'</select></label>'+(benchMode==='pitcher'?'<div class="action-hint">現在：'+home.pitchers[home.pitcherIndex].name+'<br>'+fatigueText(home.pitchers[home.pitcherIndex])+'</div>':'<label>交代する選手<select id="bench-target" '+(benchMode==='pinch'?'disabled':'')+'>'+targets.filter(x=>benchMode!=='pinch'||x.i===home.order).map(x=>'<option value="'+x.i+'">'+(x.i+1)+'番 '+x.p.name+'（'+G.positions[x.i]+'）</option>').join('')+(targets.length?'':'<option>走者がいません</option>')+'</select></label>')+'</div><div class="bench-list">'+(benchMode==='pitcher'?home.pitchers.map((p,i)=>'<div class="bench-player"><div><h3>'+playerButton(p)+' <small>'+p.hand+'投</small></h3><p>球威 '+p.stuff+' / 制球 '+p.control+' / 目安 '+p.stamina+'球<br>'+p.trait+'</p></div><button class="small-button orange-outline" data-pitcher="'+i+'" '+(home.usedPitchers.includes(i)?'disabled':'')+'>'+(i===home.pitcherIndex?'登板中':home.usedPitchers.includes(i)?'登板済':'比較して交代')+'</button></div>').join(''):home.bench.length?home.bench.map(p=>{
+    $('panel').innerHTML='<div class="bench-controls"><label>交代の種類<select id="bench-mode">'+(offense?'<option value="pinch">代打</option><option value="runner">代走</option>':'<option value="pitcher">投手交代</option><option value="defense">守備交代</option>')+'</select></label>'+(benchMode==='pitcher'?'<div class="action-hint">現在：'+home.pitchers[home.pitcherIndex].name+'<br>'+fatigueText(home.pitchers[home.pitcherIndex])+'</div>':'<label>交代する選手<select id="bench-target" '+(benchMode==='pinch'?'disabled':'')+'>'+targets.filter(x=>benchMode!=='pinch'||x.i===home.order).map(x=>'<option value="'+x.i+'">'+(x.i+1)+'番 '+x.p.name+'（'+G.positions[x.i]+'）</option>').join('')+(targets.length?'':'<option>走者がいません</option>')+'</select></label>')+'</div>'+(benchMode==='pitcher'?'<p class="relief-count">'+relief+'</p>':'')+'<div class="bench-list">'+(benchMode==='pitcher'?home.pitchers.map((p,i)=>'<div class="bench-player"><div><h3>'+playerButton(p)+' <small>'+p.hand+'投</small></h3><p>球威 '+p.stuff+' / 制球 '+p.control+' / 目安 '+p.stamina+'球<br>'+p.trait+'</p></div><button class="small-button orange-outline" data-pitcher="'+i+'" '+(home.usedPitchers.includes(i)?'disabled':'')+'>'+(i===home.pitcherIndex?'登板中':home.usedPitchers.includes(i)?'登板済':'比較して交代')+'</button></div>').join(''):home.bench.length?home.bench.map(p=>{
       const mismatch=benchTarget>=0&&G.positions[benchTarget]!=='指'&&!p.pos.includes(G.positions[benchTarget]);
       return '<div class="bench-player"><div><h3>'+playerButton(p)+' <small>'+p.hand+'打</small></h3><p>ミート '+p.contact+' / 長打 '+p.power+' / 走力 '+p.speed+'<br>守備 '+p.defense+'（'+p.pos.join('・')+'） · '+p.trait+'</p>'+(mismatch?'<p class="warning">'+G.positions[benchTarget]+'は適性外：守備力が低下</p>':'')+'</div><button class="small-button orange-outline" data-sub="'+p.id+'" '+(benchTarget<0?'disabled':'')+'>比較して交代</button></div>';
     }).join(''):'<p class="empty-note">控え野手を使い切りました。</p>')+'</div><p class="action-hint">交代は取り消せません。守備適性のない位置では守備力が下がります。能力は100段階です。</p><div class="primary-row"><button class="primary" id="back-tactics">采配に戻る</button></div>';
@@ -186,7 +243,11 @@
       const preview=benchMode==='pinch'?pinchHitComparison(old,candidate):'';
       showConfirm('選手を交代しますか？',old.name+' → '+candidate.name+'。交代した選手は再出場できません。'+(G.positions[benchTarget]!=='指'&&!candidate.pos.includes(G.positions[benchTarget])?' '+G.positions[benchTarget]+'は守備適性外のため、守備力が下がります。':''),()=>{G.replacePlayer(game,benchTarget,candidate.id,benchMode);save();render();toast('交代しました。采配を選んで進めましょう。');},preview+comparison(old,candidate,G.positions[benchTarget]));
     });
-    document.querySelectorAll('[data-pitcher]').forEach(el=>el.onclick=()=>{const i=Number(el.dataset.pitcher);showConfirm('投手を交代しますか？',home.pitchers[i].name+'にマウンドを託します。交代した投手は再登板できません。',()=>{G.changePitcher(game,'home',i);save();render();toast('投手を交代しました。');},comparison(home.pitchers[home.pitcherIndex],home.pitchers[i],null,true));});
+    document.querySelectorAll('[data-pitcher]').forEach(el=>{
+      const index=Number(el.dataset.pitcher);
+      if(!el.disabled)el.setAttribute('aria-label',home.pitchers[index].name+'と比較して交代');
+      el.onclick=()=>showPitcherComparison(index);
+    });
     $('back-tactics').onclick=()=>switchTab('tactics');
   }
   function scoreTable(){return '<table class="line-score"><caption class="record-caption">' + (game.customSpec?'イニング別スコア（開始前の各回配分は仮設定）':'イニング別スコア') + '</caption><thead><tr><th>球団</th>'+Array.from({length:9},(_,i)=>'<th>'+ (i+1)+'</th>').join('')+'<th>計</th></tr></thead><tbody>'+['away','home'].map(k=>'<tr><th>'+(k==='home'?'サンライズ':'ウェーブ')+'</th>'+game.lines[k].map(v=>'<td>'+(v===null?'−':v)+'</td>').join('')+'<td class="total">'+game.score[k]+'</td></tr>').join('')+'</tbody></table>';}
@@ -393,7 +454,7 @@
     window.BenchAnalytics?.play('game_start',game,{start_type:retryType?'retry':'new'});
     selected=game.half==='home'?'contact':'normal';tab='tactics';lineupTeam=game.half;benchMode=game.half==='home'?'pinch':'pitcher';benchTarget=game.teams.home.order;$('dialog').close();activateGame();window.scrollTo({top:0,behavior:'instant'});
   }
-  function showHelp(){openDialog(dialogHead('監督の仕事は、選ぶこと。')+'<div class="dialog-text"><p><strong>あなたは後攻のサンライズ。選んだ場面から9回終了までを戦います。</strong>打撃・投球のタイミング操作はありません。</p><ol><li>スマホは画面下の「采配」から作戦を開き、PCは右側の「采配」で作戦を選び、<strong>この作戦で進める</strong>を押すと1打席が進みます。</li><li>3アウトで攻守交代。守備では投球方針を選びます。</li><li>スマホは画面下の「交代」、PCは「ベンチ」で代打・代走・継投・守備交代。交代は確認後に確定します。</li><li>「打順」で両チームの打順を確認。選手名を押すと全能力が開きます。</li><li>「記録」でスコアと采配を振り返れます。</li></ol><p><strong>能力は100段階。</strong>ミート・長打・走力・守備・選球眼・バント、投手の球威・制球・疲労・左右相性が結果に影響します。良い選択でも必ず成功するわけではありません。</p><p><strong>守備適性に注意。</strong>例えば控え捕手を代打に使うと、打力が上がっても捕手の守備力が下がります。投手の疲労は球数とスタミナで増加します。</p><p>現在は全試合DH制。送りバントは2死・三塁走者ありでは不可。スクイズは0・1死で三塁走者がいるときだけ選べます。失敗すると走者・打者がアウトになる場合があります。盗塁は二盗・三盗のみです。走塁・併殺は簡略化しています。実際の試合を予測するものではありません。</p><p>自由に挑戦では、場面を選ぶ前に相手をバランス型・長打型・守備継投型・機動力型から選べます。開始前に強み・弱み・戦い方のヒントを確認しましょう。保存・同じ場面への再挑戦は選んだ相手を引き継ぎます。</p><p>「今日の共通のお題」は相手をバランス型で統一し、日本時間の日付で切り替わります。同じ版・同じお題・同じ采配なら結果を再現できます。演出は標準／速い／なしから選べます。端末で動きを減らす設定をしている場合も演出を省略します。</p><p>「リンク」から今日・指定日・シナリオのリンクをコピーできます。試合終了後は結果のコピー・対応端末の共有・PNG画像の保存ができます。</p><p>進行と直近100試合の戦績をこの端末に保存します。ブラウザのデータ削除で消えます。公開URLとローカルファイルの保存は別です。</p></div><button class="primary" id="help-done">采配を始めよう</button>');$('help-done').onclick=()=>$('dialog').close();}
+  function showHelp(){openDialog(dialogHead('監督の仕事は、選ぶこと。')+'<div class="dialog-text"><p><strong>あなたは後攻のサンライズ。選んだ場面から9回終了までを戦います。</strong>打撃・投球のタイミング操作はありません。</p><ol><li>スマホは画面下の「采配」から作戦を開き、PCは右側の「采配」で作戦を選び、<strong>この作戦で進める</strong>を押すと1打席が進みます。</li><li>3アウトで攻守交代。守備では投球方針を選びます。</li><li>スマホは画面下の「交代」、PCは「ベンチ」で代打・代走・継投・守備交代。交代は確認後に確定します。投手の「比較して交代」では、対戦打者への被安打・奪三振・四球の確率を投球方針ごとに試算できます。実際の方針は「采配」で選びます。</li><li>「打順」で両チームの打順を確認。選手名を押すと全能力が開きます。</li><li>「記録」でスコアと采配を振り返れます。</li></ol><p><strong>能力は100段階。</strong>ミート・長打・走力・守備・選球眼・バント、投手の球威・制球・疲労・左右相性が結果に影響します。良い選択でも必ず成功するわけではありません。</p><p><strong>守備適性に注意。</strong>例えば控え捕手を代打に使うと、打力が上がっても捕手の守備力が下がります。投手の疲労は球数とスタミナで増加します。</p><p>現在は全試合DH制。送りバントは2死・三塁走者ありでは不可。スクイズは0・1死で三塁走者がいるときだけ選べます。失敗すると走者・打者がアウトになる場合があります。盗塁は二盗・三盗のみです。走塁・併殺は簡略化しています。実際の試合を予測するものではありません。</p><p>自由に挑戦では、場面を選ぶ前に相手をバランス型・長打型・守備継投型・機動力型から選べます。開始前に強み・弱み・戦い方のヒントを確認しましょう。保存・同じ場面への再挑戦は選んだ相手を引き継ぎます。</p><p>「今日の共通のお題」は相手をバランス型で統一し、日本時間の日付で切り替わります。同じ版・同じお題・同じ采配なら結果を再現できます。演出は標準／速い／なしから選べます。端末で動きを減らす設定をしている場合も演出を省略します。</p><p>「リンク」から今日・指定日・シナリオのリンクをコピーできます。試合終了後は結果のコピー・対応端末の共有・PNG画像の保存ができます。</p><p>進行と直近100試合の戦績をこの端末に保存します。ブラウザのデータ削除で消えます。公開URLとローカルファイルの保存は別です。</p></div><button class="primary" id="help-done">采配を始めよう</button>');$('help-done').onclick=()=>$('dialog').close();}
   function shareText(){return S.text(S.resultData(game,G));}
   async function copyText(value){
     try{await navigator.clipboard.writeText(value);toast('コピーしました。');}

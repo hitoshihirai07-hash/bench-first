@@ -109,3 +109,31 @@ test('previewing pinch hitters preserves the replay and matches actual substitut
     }
   }
 });
+
+test('relief previews match actual changes for every opponent, defense and pitching plan',()=>{
+  for(const opponent of Object.keys(G.opponentTypes)){
+    for(const scenario of ['ace','protect']){
+      for(const defense of ['normal','in']){
+        const game=G.createGame(scenario,1024,{opponent});
+        G.setDefense(game,defense);
+        const control=structuredClone(game);
+        for(const [index,pitcher] of game.teams.home.pitchers.entries()){
+          if(game.teams.home.usedPitchers.includes(index))continue;
+          const substituted=structuredClone(control);
+          assert(G.changePitcher(substituted,'home',index));
+          for(const action of ['normal','strikeout','contact','low']){
+            assert.deepEqual(G.matchupProbabilities(game,action,G.currentBatter(game),pitcher),
+              G.matchupProbabilities(substituted,action));
+          }
+        }
+        assert.deepEqual(game,control);
+        while(!control.done){
+          const action=control.half==='home'?'contact':'normal';
+          assert(G.step(game,action).ok);
+          assert(G.step(control,action).ok);
+        }
+        assert.deepEqual(game,control);
+      }
+    }
+  }
+});

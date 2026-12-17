@@ -205,3 +205,54 @@ dialog.dialog-wide .scenario .num{font-size:18px;align-self:center}
   dialog.dialog-wide .scenario-recommended{grid-column:auto}
   .setup-shortcuts{grid-template-columns:1fr;gap:6px}
 }
+
+/* Pitching change: only the comparison scrolls, keeping both actions reachable. */
+.relief-count{margin:0 0 6px;font-size:12px;color:var(--blue);font-weight:700}
+#dialog:has(.pitcher-preview){padding:0;max-height:calc(100dvh - 24px);overflow:hidden}
+.pitcher-preview{display:flex;flex-direction:column;max-height:calc(100dvh - 28px);font-size:13px}
+.pitcher-preview .dialog-header{margin:0;padding:14px 22px 8px}
+.pitcher-preview .dialog-header h2{font-size:20px}
+.pitcher-body{min-height:0;padding:0 22px 10px;overflow-y:auto;overscroll-behavior:contain}
+.pitcher-context,.pitcher-note,.pitcher-footer p{font-size:12px;line-height:1.6;color:#52635d;margin:0 0 8px}
+.pitcher-batter,.pitcher-controls{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 10px}
+.pitcher-batter{background:var(--paper);padding:10px 12px;border-radius:8px}
+.pitcher-batter strong{font-size:15px}
+.pitcher-batter span,.pitcher-controls span{font-size:12px;color:#445953}
+.pitcher-controls{margin:12px 0}
+.pitcher-controls label{font-weight:700}
+.pitcher-controls select{background:white;color:var(--ink);border:1px solid #a1b4ab;border-radius:7px;padding:6px 10px;min-height:38px;margin-left:8px;font:inherit}
+.pitcher-odds.comparison{margin:6px 0 8px;table-layout:fixed;font-size:15px}
+.pitcher-odds.comparison caption{margin:0 0 6px;font-size:14px}
+.pitcher-odds.comparison th:first-child{width:23%}
+.pitcher-odds.comparison th:last-child{width:38.5%}
+.pitcher-odds.comparison thead th{font-size:12px;color:#50625b;background:var(--paper)}
+.pitcher-odds.comparison strong{font-size:14px;color:var(--ink)}
+.pitcher-odds.comparison td:last-child{font-weight:700}
+.pitcher-odds .odds-better{color:#13654e;background:#eef8f3}
+.pitcher-odds .odds-worse{color:#a33715;background:#fff3eb}
+.pitcher-abilities summary{font-weight:700;color:var(--blue);cursor:pointer;padding:10px 0}
+.pitcher-abilities .comparison{margin:0}
+.pitcher-abilities caption{display:none}
+.pitcher-abilities .comparison th,.pitcher-abilities .comparison td{padding-block:5px}
+.pitcher-footer{border-top:1px solid var(--line);padding:12px 22px 18px}
+.pitcher-footer .dialog-actions{margin:0}
+.pitcher-footer .small-button{min-width:85px}
+@media(max-width:720px){
+  .pitcher-preview .dialog-header{padding:8px 14px 5px}
+  .pitcher-preview .dialog-header h2{font-size:17px}
+  .pitcher-preview .close-button{min-width:42px;min-height:42px}
+  .pitcher-body{padding:0 14px 6px}
+  .pitcher-context,.pitcher-note,.pitcher-footer p{font-size:11px}
+  .pitcher-batter{padding:7px 9px}
+  .pitcher-batter strong{font-size:13px}
+  .pitcher-controls{margin:8px 0;align-items:end}
+  .pitcher-controls label{font-size:12px}
+  .pitcher-controls select{display:block;margin:3px 0 0;min-height:44px;font-size:16px}
+  .pitcher-controls span{padding-bottom:12px}
+  .pitcher-odds.comparison{font-size:14px}
+  .pitcher-odds.comparison th,.pitcher-odds.comparison td{padding:7px 2px}
+  .pitcher-odds.comparison thead th{font-size:11px}
+  .pitcher-odds.comparison strong{font-size:12px}
+  .pitcher-footer{padding:9px 14px 12px}
+  .pitcher-abilities summary{min-height:44px}
+}

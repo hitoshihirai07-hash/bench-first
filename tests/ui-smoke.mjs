@@ -45,7 +45,44 @@ try{
       await candidate.click();await p.locator('#confirm').click();assert.match(await p.locator('#matchup').innerText(),/白石/);await p.locator('#tab-tactics').click();
     }
     if(key==='ace'){
-      await p.locator('#tab-bench').click();await p.locator('[data-pitcher="2"]').click();await p.locator('#confirm').click();assert.match(await p.locator('#matchup').innerText(),/速水/);await p.locator('#tab-tactics').click();
+      await p.locator('[data-action="strikeout"]').click();
+      await p.locator('#tab-bench').click();
+      assert.match(await p.locator('.relief-count').innerText(),/残り3人/);
+      await p.locator('[data-pitcher="2"]').click();
+      const plan=p.locator('#pitcher-plan'),odds=p.locator('#pitcher-odds');
+      assert.equal(await plan.inputValue(),'strikeout');
+      assert.match(await p.locator('.pitcher-batter').innerText(),/黒瀬 剛（右打ち）/);
+      for(const action of ['normal','strikeout','contact','low']){
+        await plan.selectOption(action);
+        const expected=await p.evaluate(({initial,action})=>{
+          const G=BenchGame;
+          const metrics=()=>{
+            const v=G.matchupProbabilities(initial,action);
+            return [v.single+v.double+v.triple+v.hr,v.k,v.bb].map(n=>(n*100).toFixed(1)+'%');
+          };
+          const before=metrics();
+          G.changePitcher(initial,'home',2);
+          const after=metrics();
+          return before.flatMap((v,i)=>[v,after[i]]);
+        },{initial,action});
+        assert.deepEqual((await odds.locator('td').allTextContents()).map(t=>t.replace(/^[↑↓→] /,'')),expected);
+      }
+      await plan.selectOption('normal');
+      if(process.env.BENCH_QA_DIR)await p.screenshot({path:join(process.env.BENCH_QA_DIR,'relief-desktop.png')});
+      await p.locator('#cancel').click();
+      assert.deepEqual(await snapshot(p),initial);
+      await p.locator('#tab-tactics').click();
+      assert.equal(await p.locator('[data-action="strikeout"]').getAttribute('aria-pressed'),'true');
+      await p.locator('[data-action="intentional"]').click();
+      await p.locator('#tab-bench').click();
+      await p.locator('[data-pitcher="2"]').click();
+      assert.equal(await plan.inputValue(),'normal');
+      await p.locator('#confirm').click();
+      assert.match(await p.locator('#matchup').innerText(),/速水/);
+      assert.match(await p.locator('.relief-count').innerText(),/残り2人/);
+      assert(await p.locator('[data-pitcher="0"]').isDisabled());
+      await p.locator('#tab-tactics').click();
+      await p.locator('[data-action="normal"]').click();
     }
     if(key==='last')assert(await p.locator('#cpu-changes').isVisible());
     if(key==='squeeze'){assert(await p.locator('[data-action="squeeze"]').isEnabled());await p.locator('[data-action="squeeze"]').click();}
@@ -62,6 +99,14 @@ try{
     await p.locator('#result-record').click();assert.match(await p.locator('#panel').innerText(),/イニング別スコア/);
     await p.reload();assert.equal(await p.locator('#game-view').isVisible(),false);await p.locator('#resume-game').click();assert.deepEqual((await snapshot(p)).score,done.score);flows++;
   }
+  const exhausted=await page();await start(exhausted,'protect');
+  await exhausted.locator('#tab-bench').click();
+  for(const index of [1,2,3]){
+    await exhausted.locator('[data-pitcher="'+index+'"]').click();
+    await exhausted.locator('#confirm').click();
+  }
+  assert.match(await exhausted.locator('.relief-count').innerText(),/登板可能な控え投手はいません/);
+  assert.equal(await exhausted.locator('[data-pitcher]:enabled').count(),0);flows++;
   const saved=await page();await start(saved,'tie');await saved.locator('#advance').click();await saved.waitForFunction(()=>!document.querySelector('#advance').disabled);assert.equal(await saved.locator('#play-banner').isVisible(),true);const before=await snapshot(saved);await saved.locator('#restart').click();await saved.locator('[data-scenario="last"]').click();assert.match(await saved.locator('.daily-card').innerText(),/難易度/);await saved.locator('#close-dialog').click();assert.deepEqual(await snapshot(saved),before);await saved.reload();assert.equal(await saved.locator('#game-view').isVisible(),false);await saved.locator('#resume-game').click();assert.deepEqual(await snapshot(saved),before);assert.equal(await saved.locator('#play-banner').isVisible(),true);flows++;
   const link=await page();await link.goto(url+'/?scenario=ace');assert.equal(await link.locator('#game-view').isVisible(),false);assert.match(await link.locator('#dialog-content').innerText(),/難易度/);await link.locator('#entry-start').click();assert.equal((await snapshot(link)).scenario,'ace');flows++;
   const daily=await page();await daily.goto(url+'/?daily=2026-09-16&rules=02');await daily.locator('#entry-start').click();assert.equal((await snapshot(daily)).daily.date,'2026-09-16');flows++;
@@ -87,6 +132,30 @@ try{
   const mobileBefore=await snapshot(mobile),dock=await mobile.locator('#mobile-tactics').boundingBox();assert(dock.y+dock.height<=667);
   await mobile.locator('#mobile-tactics').click();assert(await mobile.locator('#command-dialog').isVisible());
   await mobile.locator('[data-defense="in"]').click();await mobile.locator('[data-action="low"]').click();await mobile.locator('#close-command').click();
+  assert.deepEqual(await snapshot(mobile),mobileBefore);
+  await mobile.locator('#mobile-tactics').click();
+  await mobile.locator('[data-defense="in"]').click();
+  await mobile.locator('[data-action="low"]').click();
+  await mobile.locator('#tab-bench').click();
+  await mobile.locator('[data-pitcher="2"]').click();
+  assert.equal(await mobile.locator('#pitcher-plan').inputValue(),'low');
+  assert.match(await mobile.locator('.pitcher-controls').innerText(),/前進守備/);
+  assert.match(await mobile.locator('#pitcher-odds').innerText(),/18.6%/);
+  await mobile.locator('#pitcher-plan').selectOption('normal');
+  assert.match(await mobile.locator('#pitcher-odds').innerText(),/19.6%/);
+  if(process.env.BENCH_QA_DIR)await mobile.screenshot({path:join(process.env.BENCH_QA_DIR,'relief-mobile.png')});
+  await mobile.locator('.pitcher-abilities summary').click();
+  for(const width of [320,390]){
+    await mobile.setViewportSize({width,height:667});
+    assert(await mobile.locator('.pitcher-body').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    const confirm=await mobile.locator('#confirm').boundingBox();
+    assert(confirm.y>=0&&confirm.y+confirm.height<=667);
+  }
+  await mobile.locator('#cancel').click();
+  await mobile.locator('#tab-tactics').click();
+  assert.equal(await mobile.locator('[data-action="low"]').getAttribute('aria-pressed'),'true');
+  assert.equal(await mobile.locator('[data-defense="in"]').getAttribute('aria-pressed'),'true');
+  await mobile.locator('#close-command').click();
   assert.deepEqual(await snapshot(mobile),mobileBefore);
   await mobile.locator('#mobile-bench').click();await mobile.locator('[data-pitcher="2"]').click();await mobile.locator('#cancel').click();assert(await mobile.locator('#command-dialog').isVisible());
   await mobile.locator('[data-pitcher="2"]').click();await mobile.locator('#confirm').click();assert.equal(await mobile.locator('#command-dialog').isVisible(),false);assert.equal((await snapshot(mobile)).plays,mobileBefore.plays);assert.match(await mobile.locator('#matchup').innerText(),/速水/);
