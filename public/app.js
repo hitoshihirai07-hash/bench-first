@@ -173,9 +173,41 @@
       save();render();toast('投手を交代しました。采配を選んで進めましょう。');
     };
   }
-  function comparison(old,p,pos,pitching=false){
-    const rows=pitching?[['球威',old.stuff,p.stuff],['制球',old.control,p.control],['スタミナ目安（球）',old.stamina,p.stamina],['現在の球数',old.pitches,p.pitches],['疲労',fatigueText(old),fatigueText(p)]]:[['ミート',old.contact,p.contact],['長打',old.power,p.power],['走力',old.speed,p.speed],['選球眼',old.eye,p.eye],['バント',old.bunt,p.bunt],['守備の基礎値',old.defense,p.defense],['配置先（'+pos+'）の守備',G.effectiveDefense(old,pos)??'守備なし',G.effectiveDefense(p,pos)??'守備なし']];
-    return '<table class="comparison"><caption>交代前後の比較</caption><thead><tr><th>能力</th><th>'+esc(old.name)+'</th><th>'+esc(p.name)+'</th><th>変化</th></tr></thead><tbody>'+rows.map(([label,a,b])=>{const delta=typeof a==='number'&&typeof b==='number'?b-a:null;return '<tr><th>'+label+'</th><td>'+a+'</td><td>'+b+'</td><td class="'+(delta>0?'delta-up':delta<0?'delta-down':'')+'">'+(delta===null?'—':delta>0?'＋'+delta:delta===0?'±0':String(delta).replace('-','−'))+'</td></tr>';}).join('')+'</tbody></table><p class="record-caption">数値の増減を表示しています。球数は少ないほど疲労に余裕があります。</p>';
+  const stealLabel=info=>(info.base===0?'二':'三')+'盗成功目安';
+  const stealPercent=info=>Math.round(info.chance*100);
+  function changeText(delta,unit=''){
+    if(delta===null)return '—';
+    const style=delta>0?'delta-up':delta<0?'delta-down':'';
+    const sign=delta>0?'＋':delta<0?'−':'±';
+    return '<span class="'+style+'">'+sign+Math.abs(delta)+unit+'</span>';
+  }
+  function runnerOdds(info,candidate){
+    const before=stealPercent(info);
+    const after=stealPercent(G.stealInfo(game,info.runner,candidate));
+    return {before,after,change:changeText(after-before,'pt')};
+  }
+  const cannotSteal='現在、この走者は盗塁できません。';
+  function runnerComparison(info,candidate){
+    if(!info)return '<p class="runner-summary">'+cannotSteal+'</p>';
+    const {before,after,change}=runnerOdds(info,candidate);
+    const current=info.runner;
+    return '<table class="comparison runner-odds"><caption>対 '+esc(G.currentPitcher(game).name)+' · '+stealLabel(info)+'</caption>'+
+      '<thead><tr><th scope="col">項目</th><th scope="col">現在の走者<br>'+esc(current.name)+'</th>'+
+      '<th scope="col">代走候補<br>'+esc(candidate.name)+'</th><th scope="col">変化</th></tr></thead>'+
+      '<tbody><tr><th scope="row">'+(info.base===0?'二盗':'三盗')+'</th><td>'+before+'%</td><td>'+after+'%</td><td>'+change+'</td></tr>'+
+      '<tr><th scope="row">走力</th><td>'+current.speed+'</td><td>'+candidate.speed+'</td><td>'+changeText(candidate.speed-current.speed)+'</td></tr></tbody></table>'+
+      '<p class="runner-note">成功目安は走力、投手の利き腕、捕手の守備力、狙う塁で変わります。代走を出した後に、盗塁するかを選べます。</p>';
+  }
+  function comparison(old,p,pos,pitching=false,speedShown=false){
+    const rows=pitching?[['球威',old.stuff,p.stuff],['制球',old.control,p.control],['スタミナ目安（球）',old.stamina,p.stamina],['現在の球数',old.pitches,p.pitches],['疲労',fatigueText(old),fatigueText(p)]]:[
+      ['ミート',old.contact,p.contact],['長打',old.power,p.power],...(speedShown?[]:[['走力',old.speed,p.speed]]),
+      ['選球眼',old.eye,p.eye],['バント',old.bunt,p.bunt],['守備の基礎値',old.defense,p.defense],
+      ['配置先（'+pos+'）の守備',G.effectiveDefense(old,pos)??'守備なし',G.effectiveDefense(p,pos)??'守備なし']
+    ];
+    return '<table class="comparison"><caption>交代前後の比較</caption><thead><tr><th>能力</th><th>'+esc(old.name)+'</th><th>'+esc(p.name)+'</th><th>変化</th></tr></thead><tbody>'+rows.map(([label,a,b])=>{
+      const delta=typeof a==='number'&&typeof b==='number'?b-a:null;
+      return '<tr><th>'+label+'</th><td>'+a+'</td><td>'+b+'</td><td>'+changeText(delta)+'</td></tr>';
+    }).join('')+'</tbody></table>'+(pitching?'<p class="record-caption">数値の増減を表示しています。球数は少ないほど疲労に余裕があります。</p>':'');
   }
   function renderField(){
     const coords=[[84.5,52.4],[50,38.2],[15.4,52.4]];
@@ -200,7 +232,7 @@
       ['power','長打狙い','ひと振りで、試合を動かす。','本塁打増。三振も増える。',true],
       ['bunt','送りバント','アウトと引き換えに進める。',G.canBunt(game)?'成功目安 '+Math.round(G.buntChance(game)*100)+'% · バント能力 '+G.currentBatter(game).bunt:'2死・三塁走者ありでは不可。',G.canBunt(game)],
       ['squeeze','スクイズ','三塁走者を本塁へ。成功なら1点。',G.canSqueeze(game)?'成功目安 '+Math.round(G.squeezeChance(game)*100)+'% · バント能力 '+G.currentBatter(game).bunt+(G.opponentType(game)==='defense'?' · 守備型CPUは警戒':''):'三塁走者が必要。2死では選べません。',G.canSqueeze(game)],
-      ['steal','盗塁','走力を生かして、次の塁へ。',steal?steal.runner.name.split(' ')[0]+'の'+(steal.base===0?'二':'三')+'盗成功目安 '+Math.round(steal.chance*100)+'%':'走者・空いている塁が必要。',!!steal]
+      ['steal','盗塁','走力を生かして、次の塁へ。',steal?steal.runner.name.split(' ')[0]+'の'+stealLabel(steal)+' '+stealPercent(steal)+'%':'走者・空いている塁が必要。',!!steal]
     ]:[
       ...pitchingPlans.map(plan=>plan.slice()),
       ['intentional','申告敬遠','この打者と勝負せず、一塁を与える。',
@@ -232,16 +264,31 @@
     if(benchMode==='pinch')benchTarget=home.order;
     const targets=home.lineup.map((p,i)=>({p,i})).filter(x=>benchMode!=='runner'||game.bases.some(p=>p&&p.id===x.p.id));
     if(benchMode==='runner'&&!targets.some(x=>x.i===benchTarget))benchTarget=targets.length?targets[0].i:-1;
-    $('panel').innerHTML='<div class="bench-controls"><label>交代の種類<select id="bench-mode">'+(offense?'<option value="pinch">代打</option><option value="runner">代走</option>':'<option value="pitcher">投手交代</option><option value="defense">守備交代</option>')+'</select></label>'+(benchMode==='pitcher'?'<div class="action-hint">現在：'+home.pitchers[home.pitcherIndex].name+'<br>'+fatigueText(home.pitchers[home.pitcherIndex])+'</div>':'<label>交代する選手<select id="bench-target" '+(benchMode==='pinch'?'disabled':'')+'>'+targets.filter(x=>benchMode!=='pinch'||x.i===home.order).map(x=>'<option value="'+x.i+'">'+(x.i+1)+'番 '+x.p.name+'（'+G.positions[x.i]+'）</option>').join('')+(targets.length?'':'<option>走者がいません</option>')+'</select></label>')+'</div>'+(benchMode==='pitcher'?'<p class="relief-count">'+relief+'</p>':'')+'<div class="bench-list">'+(benchMode==='pitcher'?home.pitchers.map((p,i)=>'<div class="bench-player"><div><h3>'+playerButton(p)+' <small>'+p.hand+'投</small></h3><p>球威 '+p.stuff+' / 制球 '+p.control+' / 目安 '+p.stamina+'球<br>'+p.trait+'</p></div><button class="small-button orange-outline" data-pitcher="'+i+'" '+(home.usedPitchers.includes(i)?'disabled':'')+'>'+(i===home.pitcherIndex?'登板中':home.usedPitchers.includes(i)?'登板済':'比較して交代')+'</button></div>').join(''):home.bench.length?home.bench.map(p=>{
+    const isRunner=benchMode==='runner';
+    const target=isRunner?home.lineup[benchTarget]:null;
+    const steal=target?G.stealInfo(game,target):null;
+    const summary=steal?'現在の'+stealLabel(steal)+' '+stealPercent(steal)+'%':cannotSteal;
+    const targetOption=({p,i})=>{
+      const base=isRunner?['一塁','二塁','三塁'][game.bases.findIndex(r=>r?.id===p.id)]+' · ':'';
+      return '<option value="'+i+'">'+base+(i+1)+'番 '+esc(p.name)+'（'+G.positions[i]+'）</option>';
+    };
+    $('panel').innerHTML='<div class="bench-controls"><label>交代の種類<select id="bench-mode">'+(offense?'<option value="pinch">代打</option><option value="runner">代走</option>':'<option value="pitcher">投手交代</option><option value="defense">守備交代</option>')+'</select></label>'+(benchMode==='pitcher'?'<div class="action-hint">現在：'+home.pitchers[home.pitcherIndex].name+'<br>'+fatigueText(home.pitchers[home.pitcherIndex])+'</div>':'<label>交代する選手<select id="bench-target" '+(benchMode==='pinch'?'disabled':'')+'>'+targets.filter(x=>benchMode!=='pinch'||x.i===home.order).map(targetOption).join('')+(targets.length?'':'<option>走者がいません</option>')+'</select></label>')+'</div>'+(benchMode==='pitcher'?'<p class="relief-count">'+relief+'</p>':'')+
+      (target?'<p class="runner-summary">'+summary+'</p>':'')+
+      '<div class="bench-list">'+(benchMode==='pitcher'?home.pitchers.map((p,i)=>'<div class="bench-player"><div><h3>'+playerButton(p)+' <small>'+p.hand+'投</small></h3><p>球威 '+p.stuff+' / 制球 '+p.control+' / 目安 '+p.stamina+'球<br>'+p.trait+'</p></div><button class="small-button orange-outline" data-pitcher="'+i+'" '+(home.usedPitchers.includes(i)?'disabled':'')+'>'+(i===home.pitcherIndex?'登板中':home.usedPitchers.includes(i)?'登板済':'比較して交代')+'</button></div>').join(''):home.bench.length?home.bench.map(p=>{
       const mismatch=benchTarget>=0&&G.positions[benchTarget]!=='指'&&!p.pos.includes(G.positions[benchTarget]);
-      return '<div class="bench-player"><div><h3>'+playerButton(p)+' <small>'+p.hand+'打</small></h3><p>ミート '+p.contact+' / 長打 '+p.power+' / 走力 '+p.speed+'<br>守備 '+p.defense+'（'+p.pos.join('・')+'） · '+p.trait+'</p>'+(mismatch?'<p class="warning">'+G.positions[benchTarget]+'は適性外：守備力が低下</p>':'')+'</div><button class="small-button orange-outline" data-sub="'+p.id+'" '+(benchTarget<0?'disabled':'')+'>比較して交代</button></div>';
+      let odds='';
+      if(steal){
+        const {after,change}=runnerOdds(steal,p);
+        odds='<p class="runner-estimate">'+stealLabel(steal)+' '+after+'%（'+change+'）</p>';
+      }
+      return '<div class="bench-player"><div><h3>'+playerButton(p)+' <small>'+p.hand+'打</small></h3><p>ミート '+p.contact+' / 長打 '+p.power+' / 走力 '+p.speed+'<br>守備 '+p.defense+'（'+p.pos.join('・')+'） · '+p.trait+'</p>'+odds+(mismatch?'<p class="warning">'+G.positions[benchTarget]+'は適性外：守備力が低下</p>':'')+'</div><button class="small-button orange-outline" data-sub="'+p.id+'" '+(benchTarget<0?'disabled':'')+'>比較して交代</button></div>';
     }).join(''):'<p class="empty-note">控え野手を使い切りました。</p>')+'</div><p class="action-hint">交代は取り消せません。守備適性のない位置では守備力が下がります。能力は100段階です。</p><div class="primary-row"><button class="primary" id="back-tactics">采配に戻る</button></div>';
     $('bench-mode').value=benchMode;$('bench-mode').onchange=e=>{benchMode=e.target.value;renderBench();bindPlayerDetails();};
     if($('bench-target')){$('bench-target').value=String(benchTarget);$('bench-target').onchange=e=>{benchTarget=Number(e.target.value);renderBench();bindPlayerDetails();};}
     document.querySelectorAll('[data-sub]').forEach(el=>el.onclick=()=>{
       const candidate=home.bench.find(p=>p.id===el.dataset.sub);const old=home.lineup[benchTarget];
-      const preview=benchMode==='pinch'?pinchHitComparison(old,candidate):'';
-      showConfirm('選手を交代しますか？',old.name+' → '+candidate.name+'。交代した選手は再出場できません。'+(G.positions[benchTarget]!=='指'&&!candidate.pos.includes(G.positions[benchTarget])?' '+G.positions[benchTarget]+'は守備適性外のため、守備力が下がります。':''),()=>{G.replacePlayer(game,benchTarget,candidate.id,benchMode);save();render();toast('交代しました。采配を選んで進めましょう。');},preview+comparison(old,candidate,G.positions[benchTarget]));
+      const preview=isRunner?runnerComparison(steal,candidate):benchMode==='pinch'?pinchHitComparison(old,candidate):'';
+      showConfirm('選手を交代しますか？',old.name+' → '+candidate.name+'。交代した選手は再出場できません。'+(G.positions[benchTarget]!=='指'&&!candidate.pos.includes(G.positions[benchTarget])?' '+G.positions[benchTarget]+'は守備適性外のため、守備力が下がります。':''),()=>{G.replacePlayer(game,benchTarget,candidate.id,benchMode);save();render();toast('交代しました。采配を選んで進めましょう。');},preview+comparison(old,candidate,G.positions[benchTarget],false,!!steal));
     });
     document.querySelectorAll('[data-pitcher]').forEach(el=>{
       const index=Number(el.dataset.pitcher);

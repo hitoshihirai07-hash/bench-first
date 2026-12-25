@@ -266,7 +266,16 @@
   function tagUp(s) {if(s.outs>=3)return;const depth=s.lastPlay.depth,arm=fieldDefense(fielding(s));if(depth<.35)return;for(let i=2;i>=0;i--){const r=s.bases[i];if(!r||(i<2&&s.bases[i+1]))continue;const chance=clamp((i===2?.16:i===1?-.13:-.5)+r.speed*.004+depth*.48-arm*.0015,.01,.92);if(random(s)>=chance)continue;s.bases[i]=null;if(i===2){scoreRun(s,r);s.lastPlay.outcome='sac';}else{s.bases[i+1]=r;addLog(s,r.name+'、タッチアップで'+(i===1?'三':'二')+'塁へ。','run');}}}
   function walk(s,b) { if(s.bases[0]){if(s.bases[1]){if(s.bases[2])scoreRun(s,s.bases[2]);s.bases[2]=s.bases[1];}s.bases[1]=s.bases[0];}s.bases[0]=b; }
   function endPlay(s,completedPA) {if(s.lastPlay){s.lastPlay.afterBases=s.bases.map(p=>p?{id:p.id,name:p.name}:null);s.lastPlay.outsAfter=s.outs;s.lastPlay.runs=s.score[s.half]-s.lastPlay.scoreBefore;}if(completedPA)batting(s).order=(batting(s).order+1)%9;s.plays++;if(s.inning===9&&s.half==='home'&&s.score.home>s.score.away){finish(s);return;}if(s.outs>=3){s.outs=0;s.bases=[null,null,null];if(s.half==='away'){if(s.inning===9&&s.score.home>s.score.away){s.lines.home[8]='×';finish(s);return;}s.half='home';}else{if(s.inning===9){finish(s);return;}s.inning++;s.half='away';}s.lines[s.half][s.inning-1]=0;s.defense='normal';addLog(s,halfName(s)+'へ。'+(s.half==='home'?'サンライズの攻撃です。':'サンライズの守備です。'),'change');}prepareTurn(s);}
-  function stealInfo(s) {let base=-1;if(s.bases[1]&&!s.bases[2])base=1;else if(s.bases[0]&&!s.bases[1])base=0;if(base<0)return null;const runner=s.bases[base],p=currentPitcher(s);const chance=clamp(.46+runner.speed*.0042-catcherArm(fielding(s))*.0017-(p.hand==='左'?.035:0)-(base===1?.055:0),.22,.9);return {base,runner,chance};}
+  function stealInfo(s, target, candidate) {
+    let base=-1;
+    if(s.bases[1]&&!s.bases[2])base=1;
+    else if(s.bases[0]&&!s.bases[1])base=0;
+    // 代走の試算では、指定した走者が実際に盗塁できる場合だけ比較する。
+    if(base<0||(target&&target.id!==s.bases[base].id))return null;
+    const runner=candidate??s.bases[base],p=currentPitcher(s);
+    const chance=clamp(.46+runner.speed*.0042-catcherArm(fielding(s))*.0017-(p.hand==='左'?.035:0)-(base===1?.055:0),.22,.9);
+    return {base,runner,chance};
+  }
   function canBunt(s) {return s.outs<2&&!s.bases[2]&&!!(s.bases[0]||s.bases[1]);}
   function recordDecision(s,text) {s.decisions.push({half:halfName(s),text});addLog(s,text,'decision');}
   function reviewSituation(s) {const b=currentBatter(s),p=currentPitcher(s);return {inning:s.inning,half:s.half,outs:s.outs,score:{...s.score},bases:s.bases.map(r=>r?{id:r.id,name:r.name}:null),batter:{id:b.id,name:b.name},pitcher:{id:p.id,name:p.name,pitches:p.pitches},defense:s.defense};}
