@@ -17,6 +17,110 @@ async function page(date){const context=await browser.newContext({viewport:{widt
 const snapshot=p=>p.evaluate(()=>JSON.parse(localStorage.getItem('bench-first-game-v1')));
 async function start(p,key){await p.locator('#choose-scenario').click();await p.locator('[data-scenario="'+key+'"]').click();assert.equal(await p.locator('#game-view').isVisible(),true);assert.equal(await p.locator('#play-banner').isVisible(),false);await p.locator('#animation-speed').selectOption('none');}
 try{
+  // Verify fielding changes against a fresh local game on desktop and mobile.
+  for(const width of [1365,320,390]){
+    const defense=await page(),small=width<=720;
+    const click=selector=>defense.locator(selector).click();
+    const choose=(id,value)=>defense.locator('#'+id).selectOption(value);
+    const capture=async name=>{
+      if(process.env.BENCH_QA_DIR)await defense.screenshot({path:join(process.env.BENCH_QA_DIR,name+'-'+width+'.png'),fullPage:!small});
+    };
+    await defense.setViewportSize({width,height:small?667:900});
+    await start(defense,'ace');
+    const original=await snapshot(defense);
+    await click(small?'#mobile-bench':'#tab-bench');
+    await choose('bench-mode','defense');
+    await choose('bench-target','6');
+    assert.match(await defense.locator('.bench-count').innerText(),/残り3人/);
+    assert.match(await defense.locator('.fielding-summary').innerText(),/74\.4/);
+    assert.match(await defense.locator('.runner-estimate').last().innerText(),/85（＋19）.*76\.8/);
+    assert(await defense.locator('#panel').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await capture('fielders');
+    await click('[data-sub="h11"]');
+    assert.deepEqual(await defense.locator('.fielding-table td').allTextContents(),
+      ['66','85','＋19','74.4','76.8','＋2.4','1.99%','1.84%','−0.15pt']);
+    assert.equal(await defense.locator('.fielding-table .delta-up').count(),3);
+    await click('#cancel');
+    await choose('bench-target','7');
+    await click('[data-sub="h10"]');
+    assert.deepEqual((await defense.locator('.fielding-table td').allTextContents()).slice(-6),
+      ['53.5%','59.6%','＋6.1pt','46.5%','40.4%','−6.1pt']);
+    assert(await defense.locator('#dialog').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    const button=await defense.locator('#confirm').boundingBox();
+    assert(button.y>=0&&button.y+button.height<=defense.viewportSize().height);
+    assert.equal(await defense.locator('#dialog').evaluate(el=>el.scrollTop),0);
+    await capture('catcher');
+    if(small)await click('.fielding-abilities summary');
+    assert(await defense.locator('.fielding-abilities table').isVisible());
+    await click('#cancel');
+    assert.deepEqual(await snapshot(defense),original);
+    await choose('bench-mode','swap');
+    assert.equal(await defense.locator('#bench-target option').count(),8);
+    await choose('swap-partner','3');
+    assert.match(await defense.locator('#swap-preview').innerText(),/適性外/);
+    assert.match(await defense.locator('#swap-preview').innerText(),/盗塁阻止/);
+    assert.equal(await defense.locator('#swap-partner option[value="4"]').count(),0);
+    await choose('bench-target','2');
+    await choose('swap-partner','6');
+    assert.deepEqual(await snapshot(defense),original);
+    await click('#apply-swap');
+    const changed=await snapshot(defense);
+    assert.equal(changed.teams.home.fieldPositions[2],'左');
+    assert.equal(changed.teams.home.fieldPositions[6],'右');
+    assert.equal(changed.plays,original.plays);
+    await choose('bench-mode','defense');
+    await choose('bench-target','6');
+    assert.match(await defense.locator('#bench-target option:checked').innerText(),/相沢.*右/);
+    await click('[data-sub="h11"]');
+    assert.match(await defense.locator('.fielding-table').innerText(),/右翼守備力/);
+    await click('#confirm');
+    assert.equal((await snapshot(defense)).teams.home.bench.length,2);
+    await defense.reload();await click('#resume-game');
+    assert.equal((await snapshot(defense)).teams.home.fieldPositions[6],'右');
+    assert.equal((await snapshot(defense)).teams.home.lineup[6].id,'h11');
+    await defense.context().close();flows++;
+  }
+  for(const mode of ['pinch','runner']){
+    const alert=await page();
+    await alert.setViewportSize({width:360,height:667});
+    await alert.evaluate(mode=>{
+      const G=BenchGame,s=G.createGame('chase',mode==='runner'?13:10);
+      s.outs=2;
+      if(mode==='pinch'){
+        s.bases=[null,null,null];s.teams.home.order=2;
+      }
+      G.prepareTurn(s);
+      G.replacePlayer(s,mode==='runner'?6:2,mode==='runner'?'h11':'h9',mode);
+      if(mode==='runner'){
+        G.replacePlayer(s,6,'h9','runner');
+        G.replacePlayer(s,6,'h10','runner');
+      }
+      localStorage.setItem('bench-first-game-v1',JSON.stringify(s));
+    },mode);
+    await alert.reload();await alert.locator('#resume-game').click();
+    await alert.locator('#animation-speed').selectOption('none');
+    await alert.locator('#mobile-tactics').click();
+    if(mode==='pinch')await alert.locator('[data-action="power"]').click();
+    await alert.locator('#advance').click();
+    await alert.locator('#keep-defense').waitFor({timeout:5000});
+    if(process.env.BENCH_QA_DIR)await alert.screenshot({path:join(process.env.BENCH_QA_DIR,'alert-'+mode+'.png')});
+    if(mode==='pinch'){
+      await alert.locator('#fix-swap').click();
+      assert.equal(await alert.locator('#bench-target').inputValue(),'2');
+      await alert.locator('#swap-partner').selectOption('6');
+      assert.match(await alert.locator('.swap-players').innerText(),/右翼 15 → 左翼 32/);
+      assert(await alert.locator('#panel').evaluate(el=>el.scrollWidth<=el.clientWidth));
+      if(process.env.BENCH_QA_DIR)await alert.screenshot({path:join(process.env.BENCH_QA_DIR,'swap.png')});
+      await alert.locator('#apply-swap').click();
+      assert.equal((await snapshot(alert)).teams.home.fieldPositions[2],'左');
+    }else{
+      assert(await alert.locator('#fix-defense').isDisabled());
+      await alert.locator('#keep-defense').click();
+    }
+    await alert.reload();await alert.locator('#resume-game').click();
+    assert.equal(await alert.locator('#dialog').isVisible(),false);
+    await alert.context().close();flows++;
+  }
   const p=await page();assert.match(await p.title(),/ベンチからの一手/);assert(await p.locator('#start-screen').isVisible());assert.equal(await p.locator('#game-view').isVisible(),false);assert.equal(await p.locator('#scoreboard').textContent(),'');assert.equal(await snapshot(p),null);
   assert.match(await p.locator('#start-screen .start-content').innerText(),/場面を選ぶ.*采配を決める.*結果を見る/);
   assert.doesNotMatch(await p.locator('footer').innerText(),/試作版/);

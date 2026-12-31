@@ -258,7 +258,7 @@ dialog.dialog-wide .scenario .num{font-size:18px;align-self:center}
 }
 
 /* 代走候補と現在の走者を同じ条件で比較する */
-.bench-controls:has(+ .runner-summary){grid-template-columns:minmax(84px,2fr) minmax(0,4fr)}
+.bench-controls:has(:where(#bench-target)){grid-template-columns:minmax(84px,2fr) minmax(0,4fr)}
 .runner-summary{margin:6px 0 8px;padding:7px 10px;background:#edf5fa;color:var(--blue);border-radius:6px;font-size:13px;font-weight:700}
 .bench-player .runner-estimate{color:var(--ink);font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}
 .runner-summary + .bench-list{max-height:none}
@@ -268,15 +268,61 @@ dialog.dialog-wide .scenario .num{font-size:18px;align-self:center}
 .runner-odds thead th{background:var(--paper);color:#455b54;font-size:12px}
 .runner-odds tbody tr:first-child>*{font-weight:700;font-size:15px}
 .runner-note{font-size:12px;color:#52635d;line-height:1.6}
-#dialog:has(.runner-odds,.runner-summary){max-height:calc(100dvh - 24px);padding-block:0}
-#dialog-content:has(.runner-odds,.runner-summary){padding-top:16px}
-#dialog-content:has(.runner-odds,.runner-summary) .dialog-actions{position:sticky;bottom:0;background:white;margin-top:0;padding:12px 0 16px;border-top:1px solid var(--line)}
+#dialog:has(.runner-odds,.runner-summary,.fielding-table){max-height:calc(100dvh - 24px);padding-block:0}
+#dialog-content:has(.runner-odds,.runner-summary,.fielding-table){padding-top:16px}
+#dialog-content:has(.runner-odds,.runner-summary,.fielding-table) .dialog-actions{position:sticky;bottom:0;background:white;margin-top:0;padding:12px 0 16px;border-top:1px solid var(--line)}
 @media(max-width:720px){
-  #dialog:has(.runner-odds,.runner-summary){padding-inline:14px}
-  #dialog-content:has(.runner-odds,.runner-summary) .dialog-header{margin-bottom:6px}
+  #dialog:has(.runner-odds,.runner-summary,.fielding-table){padding-inline:14px}
+  #dialog-content:has(.runner-odds,.runner-summary,.fielding-table) .dialog-header{margin-bottom:6px}
   .runner-odds thead th{font-size:11px}
   .runner-odds tbody tr:first-child>*{font-size:13px}
   .runner-note{font-size:11px}
   #dialog-content:has(.runner-odds) .comparison :is(th,td){padding-block:5px}
   .runner-note + .comparison{margin:8px 0}
+}
+
+/* 守備交代と守備位置変更 */
+.bench-count{margin:0 0 6px;color:var(--muted);font-size:12px}
+.fielding-summary{display:flex;flex-wrap:wrap;justify-content:space-between;gap:5px;background:#edf5fa;color:var(--blue);border-radius:6px;margin:6px 0;padding:8px 10px;font-size:12px}
+.fielding-summary b{font-size:15px}
+.fielding-summary + .bench-list{max-height:none}
+.fielding-table.comparison{table-layout:fixed;font-size:13px;margin:10px 0 8px}
+.fielding-table.comparison th:first-child{width:32%}
+.fielding-table.comparison th:last-child{width:25%}
+.fielding-table thead th{background:var(--paper);color:#43554f}
+.fielding-table tbody td{white-space:nowrap}
+.fielding-table tbody td:nth-child(3),.fielding-table td:last-child{font-weight:700}
+.fielding-table tbody tr:first-child{background:#edf5fa}
+.fielding-abilities{margin:8px 0}
+.fielding-abilities summary{font-weight:700;color:var(--blue);cursor:pointer;font-size:13px;padding:8px 0}
+.fielding-abilities .comparison{margin:0}
+.fielding-abilities caption{display:none}
+.fielding-abilities .comparison :is(th,td){padding-block:5px}
+.swap-label{display:grid;gap:4px;font-size:12px}
+.swap-label select{width:100%;min-height:42px;border:1px solid var(--line);border-radius:6px;padding:6px;background:white;color:var(--ink);font-size:13px}
+.swap-players{background:var(--paper);border-radius:8px;padding:6px 10px;font-size:13px}
+.swap-players div{display:flex;justify-content:space-between;align-items:center;gap:3px 8px;flex-wrap:wrap;padding:5px 0}
+.swap-players small{width:100%;text-align:right}
+#apply-swap{width:100%;margin-top:12px}
+.fielding-alert{padding:0;list-style:none}
+.fielding-alert li{border-left:3px solid var(--orange);padding:10px 12px;background:var(--soft);border-radius:6px;font-size:13px;line-height:1.7;margin:10px 0}
+.fielding-alert strong{display:block;font-size:15px}
+.fielding-actions{display:grid;gap:8px;margin-top:14px}
+.fielding-actions button{min-height:44px}
+@media(max-width:720px){
+  .fielding-table.comparison{font-size:clamp(11px,3.3vw,13px)}
+  .fielding-table.comparison :is(th,td){padding:7px 1px}
+  .fielding-abilities summary{min-height:44px}
+  #dialog-content:has(.fielding-table) .dialog-header h2{font-size:17px}
+  #dialog-content:has(.fielding-table) .dialog-text{line-height:1.65}
+  #apply-swap{scroll-margin-bottom:10px}
+  .bench-controls:has(option[value="swap"]){grid-template-columns:minmax(106px,2fr) minmax(0,3fr)}
+  .bench-controls label{min-width:0}
+  .swap-players{font-size:12px}
+}
+#swap-preview + .primary-row{padding-top:10px}
+#swap-preview:has(#apply-swap) + .primary-row #back-tactics{background:white;color:var(--ink);border-color:#cdd6d1}
+@media(max-width:360px){
+  .bench-controls select{padding-inline:3px;font-size:11px}
+  .bench-controls:has(option[value="swap"]){grid-template-columns:110px minmax(0,1fr)}
 }

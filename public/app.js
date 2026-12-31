@@ -175,9 +175,10 @@
   }
   const stealLabel=info=>(info.base===0?'二':'三')+'盗成功目安';
   const stealPercent=info=>Math.round(info.chance*100);
-  function changeText(delta,unit=''){
+  function changeText(delta,unit='',lowerBetter=false){
     if(delta===null)return '—';
-    const style=delta>0?'delta-up':delta<0?'delta-down':'';
+    const effect=lowerBetter?-delta:delta;
+    const style=effect>0?'delta-up':effect<0?'delta-down':'';
     const sign=delta>0?'＋':delta<0?'−':'±';
     return '<span class="'+style+'">'+sign+Math.abs(delta)+unit+'</span>';
   }
@@ -254,41 +255,175 @@
     document.querySelectorAll('[data-defense]').forEach(el=>el.onclick=()=>{if(busy)return;if(commandDialog.open){pendingDefense=el.dataset.defense;renderTactics();document.querySelector('[data-defense="'+pendingDefense+'"]').focus({preventScroll:true});}else{G.setDefense(game,el.dataset.defense);save();render();}});
     $('advance').onclick=advance;
   }
+  const positionNames={捕:'捕手',一:'一塁',二:'二塁',三:'三塁',遊:'遊撃',左:'左翼',中:'中堅',右:'右翼',指:'指名打者'};
+  function defenseRow(label,before,after,digits=0,unit='',lowerBetter=false){
+    // 表示値同士の差を表示し、失策・被盗塁などは減少を緑にする。
+    const a=before.toFixed(digits),b=after.toFixed(digits);
+    const delta=Number((b-a).toFixed(digits));
+    return '<tr><th scope="row">'+label+'</th><td>'+a+unit+'</td><td>'+b+unit+'</td><td>'+
+      changeText(delta,unit==='%'?'pt':unit,lowerBetter)+'</td></tr>';
+  }
+  function defenseTable(before,after,rows,catcher,swapping=false){
+    rows+=defenseRow('チーム守備力',before.defense,after.defense,1)+
+      defenseRow('失策での出塁',before.error*100,after.error*100,2,'%',true);
+    if(swapping)rows+=defenseRow('適性外',before.mismatches.length,after.mismatches.length,0,'人',true);
+    let note='失策での出塁は通常の打撃を想定した目安です。';
+    if(catcher){
+      if(before.steal){
+        const steal=before.steal,base=steal.base===0?'二盗':'三盗';
+        rows+=defenseRow('相手の'+base,steal.chance*100,after.steal.chance*100,1,'%',true)+
+          defenseRow('盗塁阻止',(1-steal.chance)*100,(1-after.steal.chance)*100,1,'%');
+        note+=esc(steal.runner.name)+'が'+base+'を試みた場合の成功・阻止の目安です。';
+      }else note+='現在、相手に盗塁できる走者はいません。';
+    }
+    return '<table class="comparison fielding-table"><caption>守備の比較</caption>'+
+      '<thead><tr><th scope="col">項目</th><th scope="col">現在</th><th scope="col">変更後</th><th scope="col">変化</th></tr></thead>'+
+      '<tbody>'+rows+'</tbody></table><p class="runner-note">'+note+'</p>';
+  }
+  function defenseComparison(index,candidate){
+    const home=game.teams.home,pos=G.positionAt(home,index),old=home.lineup[index];
+    const before=G.defensePreview(game),after=G.defensePreview(game,{index,playerId:candidate.id});
+    const rows=defenseRow(positionNames[pos]+'守備力',G.effectiveDefense(old,pos),G.effectiveDefense(candidate,pos));
+    return defenseTable(before,after,rows,pos==='捕')+
+      '<details class="fielding-abilities"'+(mobileMedia.matches?'':' open')+'><summary>打撃・走力などの能力を比較</summary>'+comparison(old,candidate,pos)+'</details>';
+  }
+  function renderSwap(targets,targetOption){
+    const home=game.teams.home,index=benchTarget,before=G.defensePreview(game);
+    const partners=targets.filter(x=>x.i!==index);
+    $('swap-partner').innerHTML='<option value="">選手を選択</option>'+partners.map(targetOption).join('');
+    $('swap-partner').onchange=e=>{
+      const panel=$('swap-preview');
+      if(e.target.value===''){panel.innerHTML='';return;}
+      const other=Number(e.target.value),after=G.defensePreview(game,{index,other});
+      if(!after)return;
+      const changes=[[index,other],[other,index]].map(([i,j])=>{
+        const p=home.lineup[i],from=G.positionAt(home,i),to=G.positionAt(home,j);
+        const a=G.effectiveDefense(p,from),b=G.effectiveDefense(p,to);
+        return '<div><strong>'+esc(p.name)+'</strong><span>'+positionNames[from]+' '+a+' → '+positionNames[to]+' '+b+
+          '（'+changeText(b-a)+'）</span>'+(after.mismatches.includes(i)?'<small class="warning">'+positionNames[to]+'は適性外</small>':'')+'</div>';
+      }).join('');
+      const catcher=[index,other].some(i=>G.positionAt(home,i)==='捕');
+      panel.innerHTML='<div class="swap-players">'+changes+'</div>'+defenseTable(before,after,'',catcher,true)+
+        '<button id="apply-swap" class="primary">守備位置を変更する</button>';
+      if(mobileMedia.matches)$('apply-swap').scrollIntoView({block:'nearest'});
+      $('apply-swap').onclick=()=>{
+        if(!G.swapPositions(game,index,other))return;
+        render();
+        $('swap-preview').innerHTML='<p class="runner-summary">守備位置を変更しました。</p><div class="swap-players">'+changes+'</div>';
+        $('swap-preview').scrollIntoView({block:'nearest'});
+      };
+    };
+  }
+
+  function checkFielding(){
+    if(game.done||game.half!=='away'||game.outs!==0||game.fieldingChecked===game.inning)return false;
+    const home=game.teams.home,{mismatches}=G.defensePreview(game);
+    if(!mismatches.length)return false;
+    game.fieldingChecked=game.inning;
+    save();
+    const players=mismatches.map(i=>{
+      const p=home.lineup[i],pos=G.positionAt(home,i);
+      return '<li><strong>'+esc(p.name)+'（'+positionNames[pos]+'）</strong>守備力 '+p.defense+' → '+G.effectiveDefense(p,pos)+
+        '<br>適性位置　'+p.pos.map(x=>positionNames[x]).join('・')+'</li>';
+    }).join('');
+    openDialog(dialogHead('守備配置を確認しましょう')+'<p class="dialog-text">'+G.halfName(game)+' · 守備適性外の選手が'+mismatches.length+'人います。</p>'+
+      '<ul class="fielding-alert">'+players+'</ul><p class="runner-note">控え野手　残り'+home.bench.length+'人</p>'+
+      '<div class="fielding-actions"><button class="primary" id="fix-defense" '+(home.bench.length?'':'disabled')+'>守備交代</button>'+
+      '<button class="small-button orange-outline" id="fix-swap">守備位置を変更</button>'+
+      '<button class="small-button" id="keep-defense">このまま守る</button></div>');
+    const choose=mode=>{
+      $('dialog').close();
+      benchMode=mode;
+      benchTarget=mismatches[0];
+      if(mobileMedia.matches)openCommand('bench');
+      else{switchTab('bench');$('bench-target').focus();}
+    };
+    $('fix-defense').onclick=()=>choose('defense');
+    $('fix-swap').onclick=()=>choose('swap');
+    $('keep-defense').onclick=()=>$('dialog').close();
+    return true;
+  }
+
   function renderBench(){
     const home=game.teams.home,offense=game.half==='home';
     if(game.done){$('panel').innerHTML='<p class="empty-note">試合終了後は交代できません。「記録」で出場選手を確認できます。</p>';return;}
-    if(offense&&!['pinch','runner'].includes(benchMode))benchMode='pinch';
-    if(!offense&&!['pitcher','defense'].includes(benchMode))benchMode='pitcher';
-    const available=home.pitchers.filter((_,i)=>!home.usedPitchers.includes(i)).length;
-    const relief=available?'登板可能な控え投手　残り'+available+'人':'登板可能な控え投手はいません';
-    if(benchMode==='pinch')benchTarget=home.order;
-    const targets=home.lineup.map((p,i)=>({p,i})).filter(x=>benchMode!=='runner'||game.bases.some(p=>p&&p.id===x.p.id));
-    if(benchMode==='runner'&&!targets.some(x=>x.i===benchTarget))benchTarget=targets.length?targets[0].i:-1;
-    const isRunner=benchMode==='runner';
-    const target=isRunner?home.lineup[benchTarget]:null;
-    const steal=target?G.stealInfo(game,target):null;
-    const summary=steal?'現在の'+stealLabel(steal)+' '+stealPercent(steal)+'%':cannotSteal;
-    const targetOption=({p,i})=>{
+    const modes=offense?{pinch:'代打',runner:'代走'}:{pitcher:'投手交代',defense:'守備交代',swap:'守備位置変更'};
+    if(!Object.hasOwn(modes,benchMode))benchMode=offense?'pinch':'pitcher';
+    const isRunner=benchMode==='runner',swapping=benchMode==='swap',pitching=benchMode==='pitcher';
+    const targets=home.lineup.map((p,i)=>({p,i,pos:G.positionAt(home,i)})).filter(({p,i,pos})=>{
+      if(isRunner)return game.bases.some(r=>r?.id===p.id);
+      if(swapping)return pos!=='指';
+      return benchMode!=='pinch'||i===home.order;
+    });
+    if(!targets.some(x=>x.i===benchTarget))benchTarget=targets[0]?.i??-1;
+    const current=home.lineup[benchTarget],pos=G.positionAt(home,benchTarget);
+    const steal=isRunner&&current?G.stealInfo(game,current):null;
+    const fielding=benchMode==='defense'&&pos!=='指';
+    const targetOption=({p,i,pos})=>{
       const base=isRunner?['一塁','二塁','三塁'][game.bases.findIndex(r=>r?.id===p.id)]+' · ':'';
-      return '<option value="'+i+'">'+base+(i+1)+'番 '+esc(p.name)+'（'+G.positions[i]+'）</option>';
+      const warning=pos!=='指'&&!p.pos.includes(pos)?' ※':'';
+      return '<option value="'+i+'">'+base+(i+1)+'番 '+esc(p.name)+'（'+pos+'）'+warning+'</option>';
     };
-    $('panel').innerHTML='<div class="bench-controls"><label>交代の種類<select id="bench-mode">'+(offense?'<option value="pinch">代打</option><option value="runner">代走</option>':'<option value="pitcher">投手交代</option><option value="defense">守備交代</option>')+'</select></label>'+(benchMode==='pitcher'?'<div class="action-hint">現在：'+home.pitchers[home.pitcherIndex].name+'<br>'+fatigueText(home.pitchers[home.pitcherIndex])+'</div>':'<label>交代する選手<select id="bench-target" '+(benchMode==='pinch'?'disabled':'')+'>'+targets.filter(x=>benchMode!=='pinch'||x.i===home.order).map(targetOption).join('')+(targets.length?'':'<option>走者がいません</option>')+'</select></label>')+'</div>'+(benchMode==='pitcher'?'<p class="relief-count">'+relief+'</p>':'')+
-      (target?'<p class="runner-summary">'+summary+'</p>':'')+
-      '<div class="bench-list">'+(benchMode==='pitcher'?home.pitchers.map((p,i)=>'<div class="bench-player"><div><h3>'+playerButton(p)+' <small>'+p.hand+'投</small></h3><p>球威 '+p.stuff+' / 制球 '+p.control+' / 目安 '+p.stamina+'球<br>'+p.trait+'</p></div><button class="small-button orange-outline" data-pitcher="'+i+'" '+(home.usedPitchers.includes(i)?'disabled':'')+'>'+(i===home.pitcherIndex?'登板中':home.usedPitchers.includes(i)?'登板済':'比較して交代')+'</button></div>').join(''):home.bench.length?home.bench.map(p=>{
-      const mismatch=benchTarget>=0&&G.positions[benchTarget]!=='指'&&!p.pos.includes(G.positions[benchTarget]);
-      let odds='';
-      if(steal){
-        const {after,change}=runnerOdds(steal,p);
-        odds='<p class="runner-estimate">'+stealLabel(steal)+' '+after+'%（'+change+'）</p>';
-      }
-      return '<div class="bench-player"><div><h3>'+playerButton(p)+' <small>'+p.hand+'打</small></h3><p>ミート '+p.contact+' / 長打 '+p.power+' / 走力 '+p.speed+'<br>守備 '+p.defense+'（'+p.pos.join('・')+'） · '+p.trait+'</p>'+odds+(mismatch?'<p class="warning">'+G.positions[benchTarget]+'は適性外：守備力が低下</p>':'')+'</div><button class="small-button orange-outline" data-sub="'+p.id+'" '+(benchTarget<0?'disabled':'')+'>比較して交代</button></div>';
-    }).join(''):'<p class="empty-note">控え野手を使い切りました。</p>')+'</div><p class="action-hint">交代は取り消せません。守備適性のない位置では守備力が下がります。能力は100段階です。</p><div class="primary-row"><button class="primary" id="back-tactics">采配に戻る</button></div>';
-    $('bench-mode').value=benchMode;$('bench-mode').onchange=e=>{benchMode=e.target.value;renderBench();bindPlayerDetails();};
-    if($('bench-target')){$('bench-target').value=String(benchTarget);$('bench-target').onchange=e=>{benchTarget=Number(e.target.value);renderBench();bindPlayerDetails();};}
+    const modeOptions=Object.entries(modes).map(([key,name])=>'<option value="'+key+'">'+name+'</option>').join('');
+    const targetControl=pitching?'<div class="action-hint">現在：'+home.pitchers[home.pitcherIndex].name+'<br>'+fatigueText(home.pitchers[home.pitcherIndex])+'</div>':
+      '<label>'+(swapping?'変更する選手':'交代する選手')+'<select id="bench-target" '+(benchMode==='pinch'||!targets.length?'disabled':'')+'>'+
+      (targets.map(targetOption).join('')||'<option>走者がいません</option>')+'</select></label>';
+    const controls='<div class="bench-controls"><label>交代の種類<select id="bench-mode">'+modeOptions+'</select></label>'+targetControl+'</div>';
+    let summary='',content='',hint='交代は取り消せません。守備適性のない位置では守備力が下がります。能力は100段階です。';
+    if(pitching){
+      const available=home.pitchers.filter((_,i)=>!home.usedPitchers.includes(i)).length;
+      summary='<p class="relief-count">'+(available?'登板可能な控え投手　残り'+available+'人':'登板可能な控え投手はいません')+'</p>';
+      content='<div class="bench-list">'+home.pitchers.map((p,i)=>'<div class="bench-player"><div><h3>'+playerButton(p)+' <small>'+p.hand+'投</small></h3><p>球威 '+p.stuff+' / 制球 '+p.control+' / 目安 '+p.stamina+'球<br>'+p.trait+'</p></div><button class="small-button orange-outline" data-pitcher="'+i+'" '+(home.usedPitchers.includes(i)?'disabled':'')+'>'+(i===home.pitcherIndex?'登板中':home.usedPitchers.includes(i)?'登板済':'比較して交代')+'</button></div>').join('')+'</div>';
+    }else if(swapping){
+      content='<label class="swap-label">入れ替える選手<select id="swap-partner"></select></label>'+
+        '<p class="action-hint">打順は変わりません。控え野手を使わずに変更できます。※は守備適性外です。</p>'+
+        '<div id="swap-preview" aria-live="polite"></div>';
+      hint='';
+    }else{
+      if(isRunner&&current)summary='<p class="runner-summary">'+(steal?'現在の'+stealLabel(steal)+' '+stealPercent(steal)+'%':cannotSteal)+'</p>';
+      if(fielding)summary='<div class="fielding-summary"><span>'+positionNames[pos]+'守備力 <b>'+G.effectiveDefense(current,pos)+'</b></span>'+
+        '<span>チーム守備力 <b>'+G.fieldDefense(home).toFixed(1)+'</b></span></div>';
+      if(benchMode==='defense'&&!fielding)summary='<p class="runner-note">指名打者の交代では守備力は変わりません。</p>';
+      content=home.bench.length?'<div class="bench-list">'+home.bench.map(p=>{
+        const mismatch=current&&pos!=='指'&&!p.pos.includes(pos);
+        let odds='';
+        if(steal){
+          const {after,change}=runnerOdds(steal,p);
+          odds='<p class="runner-estimate">'+stealLabel(steal)+' '+after+'%（'+change+'）</p>';
+        }
+        if(fielding){
+          const value=G.effectiveDefense(p,pos),delta=value-G.effectiveDefense(current,pos);
+          const preview=G.defensePreview(game,{index:benchTarget,playerId:p.id});
+          odds='<p class="runner-estimate">'+positionNames[pos]+' '+value+'（'+changeText(delta)+'）<wbr>チーム '+preview.defense.toFixed(1)+'</p>';
+        }
+        return '<div class="bench-player"><div><h3>'+playerButton(p)+' <small>'+p.hand+'打</small></h3><p>ミート '+p.contact+' / 長打 '+p.power+' / 走力 '+p.speed+'<br>守備 '+p.defense+'（'+p.pos.join('・')+'） · '+p.trait+'</p>'+
+          odds+(mismatch?'<p class="warning">'+pos+'は適性外：守備力が低下</p>':'')+'</div><button class="small-button orange-outline" data-sub="'+p.id+'" '+(!current?'disabled':'')+'>比較して交代</button></div>';
+      }).join('')+'</div>':'<p class="empty-note">控え野手を使い切りました。</p>';
+    }
+    $('panel').innerHTML=controls+'<p class="bench-count">控え野手　残り'+home.bench.length+'人</p>'+summary+content+
+      (hint?'<p class="action-hint">'+hint+'</p>':'')+'<div class="primary-row"><button class="primary" id="back-tactics">采配に戻る</button></div>';
+    $('bench-mode').value=benchMode;
+    $('bench-mode').onchange=e=>{
+      benchMode=e.target.value;
+      if(benchMode==='defense'||benchMode==='swap')benchTarget=G.defensePreview(game).mismatches[0]??benchTarget;
+      renderBench();bindPlayerDetails();
+    };
+    if($('bench-target')){
+      $('bench-target').value=String(benchTarget);
+      $('bench-target').onchange=e=>{benchTarget=Number(e.target.value);renderBench();bindPlayerDetails();};
+    }
+    if(swapping)renderSwap(targets,targetOption);
     document.querySelectorAll('[data-sub]').forEach(el=>el.onclick=()=>{
-      const candidate=home.bench.find(p=>p.id===el.dataset.sub);const old=home.lineup[benchTarget];
-      const preview=isRunner?runnerComparison(steal,candidate):benchMode==='pinch'?pinchHitComparison(old,candidate):'';
-      showConfirm('選手を交代しますか？',old.name+' → '+candidate.name+'。交代した選手は再出場できません。'+(G.positions[benchTarget]!=='指'&&!candidate.pos.includes(G.positions[benchTarget])?' '+G.positions[benchTarget]+'は守備適性外のため、守備力が下がります。':''),()=>{G.replacePlayer(game,benchTarget,candidate.id,benchMode);save();render();toast('交代しました。采配を選んで進めましょう。');},preview+comparison(old,candidate,G.positions[benchTarget],false,!!steal));
+      const candidate=home.bench.find(p=>p.id===el.dataset.sub);
+      const preview=isRunner?runnerComparison(steal,candidate):benchMode==='pinch'?pinchHitComparison(current,candidate):'';
+      const details=fielding?defenseComparison(benchTarget,candidate):preview+comparison(current,candidate,pos,false,!!steal);
+      const warning=pos!=='指'&&!candidate.pos.includes(pos)?' '+pos+'は守備適性外のため、守備力が下がります。':'';
+      const message=current.name+' → '+candidate.name+'。'+
+        (fielding?candidate.name+'は'+(benchTarget+1)+'番・'+positionNames[pos]+'に入ります。':'');
+      showConfirm(fielding?'守備交代を行いますか？':'選手を交代しますか？',message+'交代した選手は再出場できません。'+warning,()=>{
+        if(!G.replacePlayer(game,benchTarget,candidate.id,benchMode))return;
+        render();toast('交代しました。采配を選んで進めましょう。');
+      },details);
     });
     document.querySelectorAll('[data-pitcher]').forEach(el=>{
       const index=Number(el.dataset.pitcher);
@@ -421,12 +556,24 @@
     finally{
       controls.forEach(el=>el.disabled=false);busy=false;
       if(action==='intentional'||oldHalf!==game.half)selected=game.half==='home'?'contact':'normal';
-      render();if(game.done)showResult();else (mobileMedia.matches?$('mobile-tactics'):$('advance'))?.focus({preventScroll:true});
+      render();
+      if(game.done)showResult();
+      else if(oldHalf===game.half||!checkFielding()){
+        (mobileMedia.matches?$('mobile-tactics'):$('advance'))?.focus({preventScroll:true});
+      }
     }
   }
-  function openDialog(html,wide=false){clearImage();$('dialog').classList.toggle('dialog-wide',wide);$('dialog-content').innerHTML=html;if(!$('dialog').open)$('dialog').showModal();const close=$('close-dialog');if(close)close.onclick=()=>$('dialog').close();}
+  function openDialog(html,wide=false){clearImage();$('dialog').classList.toggle('dialog-wide',wide);$('dialog-content').innerHTML=html;if(!$('dialog').open)$('dialog').showModal();const close=$('close-dialog');if(close)close.onclick=()=>$('dialog').close();$('dialog').scrollTop=0;}
   function dialogHead(title){return '<div class="dialog-header"><h2 id="dialog-title">'+title+'</h2><button class="close-button" id="close-dialog" aria-label="閉じる">×</button></div>';}
-  function showConfirm(title,text,fn,extra=''){const fromCommand=commandDialog.open;if(fromCommand)closeCommand();openDialog(dialogHead(title)+'<p class="dialog-text">'+esc(text)+'</p>'+extra+'<div class="dialog-actions"><button id="cancel" class="small-button">戻る</button><button id="confirm" class="primary">交代する</button></div>');$('cancel').onclick=()=>{$('dialog').close();if(fromCommand)openCommand('bench');};$('confirm').onclick=()=>{$('dialog').close();fn();};}
+  function showConfirm(title,text,fn,extra=''){
+    openDialog(dialogHead(title)+'<p class="dialog-text">'+esc(text)+'</p>'+extra+'<div class="dialog-actions"><button id="cancel" class="small-button">戻る</button><button id="confirm" class="primary">交代する</button></div>');
+    $('cancel').onclick=()=>$('dialog').close();
+    $('confirm').onclick=()=>{
+      $('dialog').close();
+      if(commandDialog.open)closeCommand();
+      fn();
+    };
+  }
   function renderChallengeLabel(){
     $('challenge-label').textContent=(game.daily?'共通のお題 '+game.daily.date+' · '+sceneName(game.scenario)+(game.balanceRevision!==G.BALANCE_REVISION?' · 以前の保存位置':''):'自由に挑戦 · '+sceneName(game.scenario))+' · 相手：'+G.opponentInfo(game).name;
     $('animation-speed').value=animationSpeed;
@@ -501,7 +648,7 @@
     window.BenchAnalytics?.play('game_start',game,{start_type:retryType?'retry':'new'});
     selected=game.half==='home'?'contact':'normal';tab='tactics';lineupTeam=game.half;benchMode=game.half==='home'?'pinch':'pitcher';benchTarget=game.teams.home.order;$('dialog').close();activateGame();window.scrollTo({top:0,behavior:'instant'});
   }
-  function showHelp(){openDialog(dialogHead('監督の仕事は、選ぶこと。')+'<div class="dialog-text"><p><strong>あなたは後攻のサンライズ。選んだ場面から9回終了までを戦います。</strong>打撃・投球のタイミング操作はありません。</p><ol><li>スマホは画面下の「采配」から作戦を開き、PCは右側の「采配」で作戦を選び、<strong>この作戦で進める</strong>を押すと1打席が進みます。</li><li>3アウトで攻守交代。守備では投球方針を選びます。</li><li>スマホは画面下の「交代」、PCは「ベンチ」で代打・代走・継投・守備交代。交代は確認後に確定します。投手の「比較して交代」では、対戦打者への被安打・奪三振・四球の確率を投球方針ごとに試算できます。実際の方針は「采配」で選びます。</li><li>「打順」で両チームの打順を確認。選手名を押すと全能力が開きます。</li><li>「記録」でスコアと采配を振り返れます。</li></ol><p><strong>能力は100段階。</strong>ミート・長打・走力・守備・選球眼・バント、投手の球威・制球・疲労・左右相性が結果に影響します。良い選択でも必ず成功するわけではありません。</p><p><strong>守備適性に注意。</strong>例えば控え捕手を代打に使うと、打力が上がっても捕手の守備力が下がります。投手の疲労は球数とスタミナで増加します。</p><p>現在は全試合DH制。送りバントは2死・三塁走者ありでは不可。スクイズは0・1死で三塁走者がいるときだけ選べます。失敗すると走者・打者がアウトになる場合があります。盗塁は二盗・三盗のみです。走塁・併殺は簡略化しています。実際の試合を予測するものではありません。</p><p>自由に挑戦では、場面を選ぶ前に相手をバランス型・長打型・守備継投型・機動力型から選べます。開始前に強み・弱み・戦い方のヒントを確認しましょう。保存・同じ場面への再挑戦は選んだ相手を引き継ぎます。</p><p>「今日の共通のお題」は相手をバランス型で統一し、日本時間の日付で切り替わります。同じ版・同じお題・同じ采配なら結果を再現できます。演出は標準／速い／なしから選べます。端末で動きを減らす設定をしている場合も演出を省略します。</p><p>「リンク」から今日・指定日・シナリオのリンクをコピーできます。試合終了後は結果のコピー・対応端末の共有・PNG画像の保存ができます。</p><p>進行と直近100試合の戦績をこの端末に保存します。ブラウザのデータ削除で消えます。公開URLとローカルファイルの保存は別です。</p></div><button class="primary" id="help-done">采配を始めよう</button>');$('help-done').onclick=()=>$('dialog').close();}
+  function showHelp(){openDialog(dialogHead('監督の仕事は、選ぶこと。')+'<div class="dialog-text"><p><strong>あなたは後攻のサンライズ。選んだ場面から9回終了までを戦います。</strong>打撃・投球のタイミング操作はありません。</p><ol><li>スマホは画面下の「采配」から作戦を開き、PCは右側の「采配」で作戦を選び、<strong>この作戦で進める</strong>を押すと1打席が進みます。</li><li>3アウトで攻守交代。守備では投球方針を選びます。</li><li>スマホは画面下の「交代」、PCは「ベンチ」で代打・代走・継投・守備交代。交代は確認後に確定します。投手の「比較して交代」では、対戦打者への被安打・奪三振・四球の確率を投球方針ごとに試算できます。実際の方針は「采配」で選びます。</li><li>「守備交代」で守備力や失策の目安を比較できます。捕手を替えるときは、相手走者が盗塁できる場合に阻止の目安も表示します。「守備位置変更」では打順を変えずに、指名打者と投手を除く野手2人の守備位置を入れ替えられます。</li><li>「打順」で両チームの打順を確認。選手名を押すと全能力が開きます。</li><li>「記録」でスコアと采配を振り返れます。</li></ol><p><strong>能力は100段階。</strong>ミート・長打・走力・守備・選球眼・バント、投手の球威・制球・疲労・左右相性が結果に影響します。良い選択でも必ず成功するわけではありません。</p><p><strong>守備適性に注意。</strong>例えば控え捕手を代打に使うと、打力が上がっても捕手の守備力が下がります。投手の疲労は球数とスタミナで増加します。</p><p>現在は全試合DH制。送りバントは2死・三塁走者ありでは不可。スクイズは0・1死で三塁走者がいるときだけ選べます。失敗すると走者・打者がアウトになる場合があります。盗塁は二盗・三盗のみです。走塁・併殺は簡略化しています。実際の試合を予測するものではありません。</p><p>自由に挑戦では、場面を選ぶ前に相手をバランス型・長打型・守備継投型・機動力型から選べます。開始前に強み・弱み・戦い方のヒントを確認しましょう。保存・同じ場面への再挑戦は選んだ相手を引き継ぎます。</p><p>「今日の共通のお題」は相手をバランス型で統一し、日本時間の日付で切り替わります。同じ版・同じお題・同じ采配なら結果を再現できます。演出は標準／速い／なしから選べます。端末で動きを減らす設定をしている場合も演出を省略します。</p><p>「リンク」から今日・指定日・シナリオのリンクをコピーできます。試合終了後は結果のコピー・対応端末の共有・PNG画像の保存ができます。</p><p>進行と直近100試合の戦績をこの端末に保存します。ブラウザのデータ削除で消えます。公開URLとローカルファイルの保存は別です。</p></div><button class="primary" id="help-done">采配を始めよう</button>');$('help-done').onclick=()=>$('dialog').close();}
   function shareText(){return S.text(S.resultData(game,G));}
   async function copyText(value){
     try{await navigator.clipboard.writeText(value);toast('コピーしました。');}
@@ -567,7 +714,7 @@
   $('choose-scenario').onclick=showSetup;$('start-custom').onclick=()=>showCustomEditor();$('start-today').onclick=showDaily;$('start-stats').onclick=()=>showStats();$('game-stats').onclick=()=>showStats(game.scenario,G.opponentType(game));
   $('saved-version-note').hidden=!hasSavedGame||game.balanceRevision===G.BALANCE_REVISION;
   $('resume-game').hidden=!hasSavedGame;$('resume-game').textContent=game.done?'保存した試合の記録を見る':'続きから遊ぶ';
-  $('resume-game').onclick=()=>{selected=game.half==='home'?'contact':'normal';activateGame();if(game.done){remember();openRecord();}};
+  $('resume-game').onclick=()=>{selected=game.half==='home'?'contact':'normal';activateGame();if(game.done){remember();openRecord();}else if(game.lastPlay?.half==='home')checkFielding();};
   document.querySelectorAll('[data-mobile-tab]').forEach(el=>el.onclick=()=>openCommand(el.dataset.mobileTab));
   $('close-command').onclick=()=>closeCommand();
   commandDialog.addEventListener('close',()=>{if(commandDraft)selected=commandDraft.selected;commandDraft=null;pendingDefense=null;if(activeGame&&!busy)render();});

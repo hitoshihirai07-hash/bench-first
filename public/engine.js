@@ -281,7 +281,54 @@
   function reviewSituation(s) {const b=currentBatter(s),p=currentPitcher(s);return {inning:s.inning,half:s.half,outs:s.outs,score:{...s.score},bases:s.bases.map(r=>r?{id:r.id,name:r.name}:null),batter:{id:b.id,name:b.name},pitcher:{id:p.id,name:p.name,pitches:p.pitches},defense:s.defense};}
   function queueReview(s,text) {if(!s.review)s.review={version:1,legacy:true,items:[],pending:null};if(!s.review.pending||s.review.pending.play!==s.plays){s.review.pending={play:s.plays,before:reviewSituation(s),choices:[],cpuChanges:(s.turnChanges||[]).map(l=>l.text)};}s.review.pending.choices.push(text);}
   function completeReview(s) {const card=s.review?.pending,p=s.lastPlay;if(!card||!p)return;card.result={outcome:p.outcome,outs:p.outsAfter,bases:p.afterBases.map(r=>r?{...r}:null),score:{...s.score},runs:p.runs,batter:{...p.batter},pitcher:{...p.pitcher},finished:s.done,changedHalf:s.inning!==card.before.inning||s.half!==card.before.half};if(p.cpuAction)card.result.cpuAction=p.cpuAction;s.review.items.push(card);s.review.pending=null;}
-  function replacePlayer(s,index,id,mode='pinch') {if(s.done)return false;const t=s.teams.home;if(!Number.isInteger(index)||index<0||index>8)return false;if(mode==='pinch'&&(s.half!=='home'||index!==t.order))return false;if(mode==='defense'&&s.half!=='away')return false;const bi=t.bench.findIndex(p=>p.id===id);if(bi<0)return false;const old=t.lineup[index],incoming=t.bench[bi];if(mode==='runner'&&(s.half!=='home'||!s.bases.some(p=>p&&p.id===old.id)))return false;if(mode==='pinch')queueReview(s,'代打：'+old.name+' → '+incoming.name);t.lineup[index]=incoming;t.bench.splice(bi,1);t.removed.push(old);s.bases=s.bases.map(p=>p&&p.id===old.id?incoming:p);const label=mode==='runner'?'代走':mode==='defense'?'守備交代':'代打';recordDecision(s,label+'：'+old.name+' → '+incoming.name+'。'+(positions[index]!=='指'&&!incoming.pos.includes(positions[index])?'守備適性外のため守備力が低下。':'交代した選手は再出場できません。'));return true;}
+  function swappedPositions(t,index,other) {
+    const valid=i=>Number.isInteger(i)&&i>=0&&i<9&&positionAt(t,i)!=='指';
+    if(index===other||!valid(index)||!valid(other))return null;
+    const next=(t.fieldPositions||positions).slice();
+    [next[index],next[other]]=[next[other],next[index]];
+    return next;
+  }
+
+  // 試算は編成だけを複製する。交代履歴・乱数・試合進行には触れない。
+  function defensePreview(s,change=null) {
+    if(s.done||s.half!=='away')return null;
+    const t=s.teams.home;
+    let home=t;
+    if(change){
+      const {index,other,playerId}=change;
+      if(playerId!==undefined){
+        const incoming=t.bench.find(p=>p.id===playerId);
+        if(!incoming||!Number.isInteger(index)||!t.lineup[index])return null;
+        const lineup=t.lineup.slice();
+        lineup[index]=incoming;
+        home={...t,lineup};
+      }else{
+        const fieldPositions=swappedPositions(t,index,other);
+        if(!fieldPositions)return null;
+        home={...t,fieldPositions};
+      }
+    }
+    const state={...s,teams:{...s.teams,home}};
+    const mismatches=[];
+    home.lineup.forEach((p,i)=>{
+      const pos=positionAt(home,i);
+      if(pos!=='指'&&!p.pos.includes(pos))mismatches.push(i);
+    });
+    return {defense:fieldDefense(home),error:probabilities(state).error,steal:stealInfo(state),mismatches};
+  }
+
+  function swapPositions(s,index,other) {
+    if(s.done||s.half!=='away')return false;
+    const t=s.teams.home,next=swappedPositions(t,index,other);
+    if(!next)return false;
+    const changes=[index,other].map(i=>t.lineup[i].name+'（'+positionAt(t,i)+' → '+next[i]+'）'+
+      (t.lineup[i].pos.includes(next[i])?'':'※適性外'));
+    t.fieldPositions=next;
+    recordDecision(s,'守備位置変更：'+changes.join('、')+'。');
+    return true;
+  }
+
+  function replacePlayer(s,index,id,mode='pinch') {if(s.done)return false;const t=s.teams.home;if(!Number.isInteger(index)||index<0||index>8)return false;if(mode==='pinch'&&(s.half!=='home'||index!==t.order))return false;if(mode==='defense'&&s.half!=='away')return false;const bi=t.bench.findIndex(p=>p.id===id);if(bi<0)return false;const old=t.lineup[index],incoming=t.bench[bi];if(mode==='runner'&&(s.half!=='home'||!s.bases.some(p=>p&&p.id===old.id)))return false;if(mode==='pinch')queueReview(s,'代打：'+old.name+' → '+incoming.name);t.lineup[index]=incoming;t.bench.splice(bi,1);t.removed.push(old);s.bases=s.bases.map(p=>p&&p.id===old.id?incoming:p);const label=mode==='runner'?'代走':mode==='defense'?'守備交代':'代打';recordDecision(s,label+'：'+old.name+' → '+incoming.name+'。'+(positionAt(t,index)!=='指'&&!incoming.pos.includes(positionAt(t,index))?'守備適性外のため守備力が低下。':'交代した選手は再出場できません。'));return true;}
   function changePitcher(s,team,index) {if(s.done||!['home','away'].includes(team))return false;const t=s.teams[team];if(t.usedPitchers.includes(index)||!t.pitchers[index])return false;if(team==='home')queueReview(s,'継投：'+t.pitchers[t.pitcherIndex].name+' → '+t.pitchers[index].name);t.pitcherIndex=index;t.usedPitchers.push(index);recordDecision(s,(team==='home'?'継投':'相手の継投')+'：'+t.pitchers[index].name+'。'+t.pitchers[index].trait+'。');return true;}
   function defensivePlan(t,protect=false) {const dh=t.lineup.findIndex((_,i)=>positionAt(t,i)==='指');const players=t.lineup.filter((_,i)=>i!==dh).concat(t.bench),active=new Set(t.lineup.map(p=>p.id));const slots=positions.filter(pos=>pos!=='指').sort((a,b)=>players.filter(p=>p.pos.includes(a)).length-players.filter(p=>p.pos.includes(b)).length);const memo=new Map();function assign(i,mask){if(i===8)return {value:0,picks:[]};const key=i+':'+mask;if(memo.has(key))return memo.get(key);let best=null;for(let j=0;j<players.length;j++){const p=players[j];if((mask&(1<<j))||!p.pos.includes(slots[i]))continue;const rest=assign(i+1,mask|(1<<j));if(!rest)continue;const existing=t.lineup.findIndex(x=>x.id===p.id);const value=rest.value+p.defense+(active.has(p.id)?(protect?28:10000):0)+(existing>=0&&positionAt(t,existing)===slots[i]?3:0);if(!best||value>best.value)best={value,picks:[{p,pos:slots[i]},...rest.picks]};}memo.set(key,best);return best;}const plan=assign(0,0);if(plan)plan.dh=dh;return plan;}
   function cpuDefense(s) {const t=s.teams.away,type=opponentType(s),lead=s.score.away-s.score.home;const protect=type==='defense'?(s.inning>=7&&lead>0||s.inning>=8&&lead===0):type==='power'?(s.inning>=9&&lead>0):(s.inning>=8&&lead>0);const plan=defensivePlan(t,protect);if(!plan)return;const chosen=new Set(plan.picks.map(x=>x.p.id));chosen.add(t.lineup[plan.dh].id);const incoming=plan.picks.filter(x=>!t.lineup.some(p=>p.id===x.p.id)).map(x=>x.p);const next=t.lineup.slice();for(let i=0;i<9;i++)if(!chosen.has(next[i].id)){const old=next[i],p=incoming.shift();next[i]=p;t.removed.push(old);t.bench=t.bench.filter(b=>b.id!==p.id);addLog(s,'相手の守備交代：'+old.name+' → '+p.name+'。','decision');}const fieldPositions=next.map((p,i)=>i===plan.dh?'指':plan.picks.find(x=>x.p.id===p.id).pos);for(let i=0;i<9;i++)if(t.lineup[i].id===next[i].id&&positionAt(t,i)!==fieldPositions[i])addLog(s,'相手の守備変更：'+next[i].name+'、'+positionAt(t,i)+' → '+fieldPositions[i]+'。','decision');t.lineup=next;t.fieldPositions=fieldPositions;}
@@ -361,5 +408,5 @@
       return {ok:true,events:s.log.slice(start),runs:s.lastPlay.runs,play:s.lastPlay};
     }if(attack==='steal'){const info=stealInfo(s);p.pitches++;if(random(s)<info.chance){s.lastPlay.outcome='steal';s.bases[info.base+1]=info.runner;s.bases[info.base]=null;addLog(s,info.runner.name+'、'+(info.base===0?'二':'三')+'盗成功！','steal');}else{s.lastPlay.outcome='caught';s.lastPlay.outIds.push(info.runner.id);s.bases[info.base]=null;s.outs++;addLog(s,info.runner.name+'、盗塁失敗。アウト。','out');}endPlay(s,false);completeReview(s);return {ok:true,events:s.log.slice(start),play:s.lastPlay};}p.pitches+=3+Math.floor(random(s)*4)+(defend==='strikeout'?1:0);if(attack==='bunt'){const chance=buntChance(s);s.lastPlay.outIds.push(b.id);if(random(s)<chance){s.lastPlay.outcome='bunt';if(s.bases[1])s.bases[2]=s.bases[1];s.bases[1]=s.bases[0];s.bases[0]=null;s.outs++;addLog(s,b.name+'、送りバント成功。走者が進塁。','bunt');}else{s.lastPlay.outcome='buntOut';s.outs++;addLog(s,b.name+'、バント失敗。走者は進めず。','out');}}else{let roll=random(s),outcome='fly';for(const [key,v] of Object.entries(probs)){roll-=v;if(roll<0){outcome=key;break;}}s.lastPlay.outcome=outcome;if(['single','double','triple','error','fly'].includes(outcome))s.lastPlay.depth=clamp(random(s)*.85+b.power*.0015,0,1);const before=s.score[s.half];if(outcome==='bb'){walk(s,b);st.bb++;addLog(s,b.name+'、フォアボール。','walk');}else if(outcome==='hr'){const runs=1+s.bases.filter(Boolean).length;s.lastPlay.scored=s.bases.filter(Boolean).map(p=>p.id).concat(b.id);s.score[s.half]+=runs;s.lines[s.half][s.inning-1]+=runs;s.bases=[null,null,null];st.h++;st.hr++;addLog(s,b.name+'、'+(runs===1?'ソロ':runs===4?'満塁':runs+'ラン')+'ホームラン！','hr');}else if(['single','double','triple','error'].includes(outcome)){advanceHit(s,outcome==='double'?2:outcome==='triple'?3:1,b);if(outcome!=='error')st.h++;addLog(s,b.name+'、'+({single:'ヒット！',double:'二塁打！',triple:'三塁打！',error:'相手のエラーで出塁。'}[outcome]),outcome==='error'?'error':'hit');}else if(outcome==='k'){s.lastPlay.outIds.push(b.id);s.outs++;st.k++;addLog(s,b.name+'、空振り三振。','out');}else if(outcome==='ground'){const dpChance=clamp(.47-b.speed*.0025,.14,.43);if(s.bases[0]&&s.outs<2&&random(s)<dpChance){s.lastPlay.outcome='dp';s.lastPlay.outIds.push(s.bases[0].id,b.id);s.bases[0]=null;s.outs+=2;addLog(s,b.name+'、ゴロ併殺。ダブルプレー。','out');}else{const hadFirst=!!s.bases[0];s.outs++;s.lastPlay.outIds.push(b.id);if(s.outs<3&&s.bases[2]&&s.defense!=='in'&&!hadFirst&&random(s)<.55){scoreRun(s,s.bases[2]);s.bases[2]=null;addLog(s,b.name+'、内野ゴロの間に三塁走者が生還。','ground');}else addLog(s,b.name+'、内野ゴロ。走者は進めず。','out');}}else{s.outs++;s.lastPlay.outIds.push(b.id);tagUp(s);if(s.lastPlay.outcome==='sac')addLog(s,b.name+'、犠牲フライ！','sac');else addLog(s,b.name+'、フライアウト。','out');}if(s.score[s.half]>before)addLog(s,(s.score[s.half]-before)+'点が入りました。サンライズ '+s.score.home+' − '+s.score.away+' ブルーウェーブ。','score');}endPlay(s,true);completeReview(s);return {ok:true,events:s.log.slice(start),runs:s.lastPlay.runs,play:s.lastPlay};}
   function setDefense(s,value) {if(s.done||s.half!=='away'||!['normal','in'].includes(value))return false;s.defense=value;recordDecision(s,'守備位置：'+(value==='in'?'前進守備。内野ゴロでの本塁生還を防ぐ代わりに、安打が増えます。':'定位置に戻します。'));return true;}
-  return { VERSION,BALANCE_REVISION,opponentTypes,opponentType,opponentInfo,positions,positionAt,scenarios,createGame,createDailyGame,dailySpec,japanDate,buntChance,effectiveDefense,prepareTurn,step,replacePlayer,changePitcher,setDefense,batting,fielding,currentBatter,currentPitcher,fieldDefense,fatigue,stealInfo,canBunt,canSqueeze,squeezeChance,halfName,probabilities,matchupProbabilities,cpuTacticChoice };
+  return { VERSION,BALANCE_REVISION,opponentTypes,opponentType,opponentInfo,positions,positionAt,scenarios,createGame,createDailyGame,dailySpec,japanDate,buntChance,effectiveDefense,prepareTurn,step,replacePlayer,defensePreview,swapPositions,changePitcher,setDefense,batting,fielding,currentBatter,currentPitcher,fieldDefense,fatigue,stealInfo,canBunt,canSqueeze,squeezeChance,halfName,probabilities,matchupProbabilities,cpuTacticChoice };
 });
